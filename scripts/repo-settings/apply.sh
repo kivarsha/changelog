@@ -47,13 +47,13 @@ case "$phase" in
       exit 1
     fi
     gh api --method PUT "$api/interaction-limits" \
-      -f limit=collaborators_only -f expiry=one_month --silent
+      -f limit=collaborators_only -f expiry=six_months --silent
     printf '%s\n' '{"security_and_analysis":{"secret_scanning":{"status":"enabled"},"secret_scanning_push_protection":{"status":"enabled"}}}' |
       gh api --method PATCH "$api" --input - --silent
     gh api --method PUT "$api/vulnerability-alerts" --silent
     gh api --method PUT "$api/private-vulnerability-reporting" --silent
     gh api --method PATCH "$api/code-scanning/default-setup" -f state=configured --silent
-    echo "Interaction limits expire after one month and need renewal."
+    echo "Interaction limits expire after six months and need renewal."
     ;;
   rules)
     : "${FACTORY_APP_ID:?Set the verified factory App ID}"

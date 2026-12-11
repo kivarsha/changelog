@@ -82,6 +82,13 @@ class RepoSettingsTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(any("PUT" in call["args"] or "PATCH" in call["args"] for call in calls))
 
+    def test_public_phase_uses_six_month_interaction_limit(self):
+        result, calls = self.run_apply("public")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        interaction = next(call for call in calls if "repos/kivarsha/changelog/interaction-limits" in call["args"])
+        self.assertIn("limit=collaborators_only", interaction["args"])
+        self.assertIn("expiry=six_months", interaction["args"])
+
     def test_rules_pin_apps_and_never_grant_bypass(self):
         result, calls = self.run_apply(
             "rules", FACTORY_APP_ID="100"
