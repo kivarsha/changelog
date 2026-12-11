@@ -61,7 +61,7 @@ jobs:
           sink_pid=$!
           trap 'kill "$sink_pid" 2>/dev/null || true' EXIT
           ready=false
-          for attempt in 1 2 3 4 5; do
+          for _ in 1 2 3 4 5; do
             if python3 -c 'import os, socket; socket.create_connection((os.environ["CANARY_SINK_IP"], 18743), 1).close()'; then
               ready=true
               break

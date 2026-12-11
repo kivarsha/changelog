@@ -51,6 +51,8 @@ jobs:
             [[ "$number" =~ ^[1-9][0-9]*$ ]] || continue
             gh api "repos/$GH_REPO/issues/$number" > "$issue_file"
             gh api --paginate --slurp "repos/$GH_REPO/issues/$number/comments?per_page=100" > "$comments_file"
+            # GraphQL variables are bound with -f/-F, not by the shell.
+            # shellcheck disable=SC2016
             gh api graphql -f query='query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){issue(number:$number){lastEditedAt}}}' \
               -f owner="${GH_REPO%%/*}" -f name="${GH_REPO#*/}" -F number="$number" > "$edits_file"
             input_hash="$(jq -jr '.body // ""' "$issue_file" | sha256sum | cut -d' ' -f1)"
@@ -80,7 +82,7 @@ jobs:
                    . as $option | ([$body | match("(?m)^- \\[[ xX]\\] " + $option + "\\s*$"; "g")] | length) == 1) and
                  ($plan.decision_needed | type == "boolean") and
                  (if ($labels | index("needs:decision")) == null then
-                    $plan.decision_needed == false and
+                    $plan.decision_needed == false and $plan.risk != "high" and
                     ($body | test("(?m)^- \\[[xX]\\] (Data or privacy|Money or billing|Authentication or authorization)\\s*$") | not)
                   else
                     $plan.decision_needed == true and ($briefs | length == 1) and

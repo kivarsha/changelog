@@ -92,6 +92,8 @@ def parse_plan(raw: str) -> Plan:
     options = data["options"]
     if risk not in ("low", "medium", "high") or type(needed) is not bool:
         raise InvalidPlan("invalid plan")
+    if risk == "high" and not needed:
+        raise InvalidPlan("invalid plan")
     if not isinstance(options, list) or len(options) > 3:
         raise InvalidPlan("invalid plan")
     options = tuple(_text(option) for option in options)

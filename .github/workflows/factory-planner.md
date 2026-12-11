@@ -124,5 +124,6 @@ and `recommendation` (string). The lens fields summarize those checklist
 items. For a routine task, use an empty question, options array and recommendation.
 For a decision, give one question, at most three options and a recommendation,
 using at most 50 words combined. Keep each on one line and do not include
-mentions. If any sensitive-area checkbox is checked, a decision is required.
+mentions. A high-risk plan or any checked sensitive-area checkbox requires a
+decision.
 Do not assign anyone or perform other actions.

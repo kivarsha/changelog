@@ -58,6 +58,7 @@ class PlanTests(unittest.TestCase):
         cases.append(missing)
         for changes in (
             {"decision_needed": True},
+            {"risk": "high"},
             {"decision_needed": True, "question": "Which?", "options": ["@all"], "recommendation": "A"},
             {"decision_needed": False, "options": ["Option A"]},
             {"decision_needed": True, "options": ["A", "B", "C", "D"], "recommendation": "A"},

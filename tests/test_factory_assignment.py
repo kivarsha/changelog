@@ -81,6 +81,9 @@ class AssignmentWorkflowTests(unittest.TestCase):
         self.assertFalse(self.run_assignment(issue | {"assignees": [{"login": "copilot-swe-agent[bot]"}]}, comments))
         self.assertFalse(self.run_assignment(issue | {"user": {"login": "outsider"}}, comments))
         self.assertFalse(self.run_assignment(issue, comments + [comments[0]]))
+        bad_plan = json.loads(json.dumps(comments))
+        bad_plan[0]["body"] = bad_plan[0]["body"].replace('"risk": "low"', '"risk": "high"')
+        self.assertFalse(self.run_assignment(issue, bad_plan))
         sensitive = FORM.replace("[ ] Data", "[x] Data")
         comments[1]["body"] = "<!-- factory-input:v1:" + hashlib.sha256(sensitive.encode()).hexdigest() + " -->"
         self.assertFalse(self.run_assignment(issue | {"body": sensitive}, comments))
