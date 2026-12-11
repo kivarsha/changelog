@@ -14,8 +14,14 @@ _CONTROL = (
     ".github/github-app*",
     ".github/actionlint.yaml",
     ".github/codeowners",
-    "*factory*",
-    "*ruleset*",
+    ".github/rulesets/*",
+    "config/factory/*",
+    "factory.json",
+    "*/factory.json",
+    "factory.yml",
+    "*/factory.yml",
+    "factory.yaml",
+    "*/factory.yaml",
     ".gitleaks*",
     ".swiftlint*",
     "codeowners",
@@ -31,7 +37,9 @@ _SENSITIVE = (
     ".github/*",
     "agents.md",
     "*entitlements*",
-    "*privacy*",
+    "*.xcprivacy",
+    "privacy-keys*",
+    "*/privacy-keys*",
     "*signing*",
     "*fastlane*",
     "*firestore*",
@@ -81,7 +89,7 @@ _SENSITIVE = (
     "project.yml",
     "*/project.yml",
 )
-_BOUNDARY = ("packages/core/sources/*", "packages/core/package.swift", "project.yml")
+_BOUNDARY = ("packages/core/sources/*", "packages/core/package.swift")
 
 
 def _matches(path, patterns):

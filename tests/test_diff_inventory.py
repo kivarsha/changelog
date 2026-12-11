@@ -35,10 +35,22 @@ class DiffInventoryTests(unittest.TestCase):
         self.assertFalse(inventory.classify([code, ("A", "docs/decisions/0011-example.md")])["architecture_update_required"])
 
     def test_routine_app_change_is_not_sensitive(self):
+        for path in ("App/ChangelogApp.swift", "App/PrivacySettingsView.swift", "App/FactoryView.swift"):
+            with self.subTest(path=path):
+                self.assertEqual(
+                    inventory.classify([("M", path)]),
+                    {"owner_tap": False, "sensitive": False, "architecture_update_required": False},
+                )
+
+    def test_project_changes_are_sensitive_without_requiring_architecture_update(self):
         self.assertEqual(
-            inventory.classify([("M", "App/ChangelogApp.swift")]),
-            {"owner_tap": False, "sensitive": False, "architecture_update_required": False},
+            inventory.classify([("M", "project.yml")]),
+            {"owner_tap": False, "sensitive": True, "architecture_update_required": False},
         )
+
+    def test_factory_configuration_and_privacy_manifests_remain_protected(self):
+        self.assertTrue(inventory.classify([("M", "config/factory/settings.yml")])["owner_tap"])
+        self.assertTrue(inventory.classify([("M", "App/PrivacyInfo.xcprivacy")])["sensitive"])
 
     def test_git_diff_includes_rename_source(self):
         with tempfile.TemporaryDirectory() as directory:
