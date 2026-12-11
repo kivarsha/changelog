@@ -12,7 +12,9 @@ environment: factory
 permissions:
   contents: read
   issues: read
-engine: copilot
+engine:
+  id: copilot
+  model: gpt-6.2-astra
 model-routing: false
 network: {}
 tools:
@@ -20,6 +22,8 @@ tools:
   bash: false
   cli-proxy: false
 safe-outputs:
+  threat-detection:
+    model: gpt-6.2-astra
   report-failed-jobs: false
   report-failure-as-issue: false
   create-issue: false

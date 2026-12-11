@@ -26,7 +26,7 @@ class AssignmentWorkflowTests(unittest.TestCase):
         cls.script = json.loads(source.stdout)
 
     def run_assignment(self, issue, comments, edited_at=None, missing_assignment=False,
-                       sweep_failure=False, sweep_read_failure=False):
+                       sweep_failure=False, sweep_read_failure=False, expected_model="gpt-6.2-sol"):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "issue.json").write_text(json.dumps(issue))
@@ -36,7 +36,7 @@ class AssignmentWorkflowTests(unittest.TestCase):
             mock.write_text(
                 "#!/bin/sh\n"
                 "case \"$*\" in\n"
-                "  *--input*) touch \"$FIXTURE_ROOT/assigned\"; "
+                "  *--input*) cat > \"$FIXTURE_ROOT/payload.json\"; touch \"$FIXTURE_ROOT/assigned\"; "
                 "case \"$*\" in *issues/8/assignees*) touch \"$FIXTURE_ROOT/second\"; "
                 "printf '%s\\n' '{\"assignees\":[{\"id\":198982749}]}' ;; "
                 "*) printf '%s\\n' \"$ASSIGNMENT_RESPONSE\" ;; esac ;;\n"
@@ -53,6 +53,7 @@ class AssignmentWorkflowTests(unittest.TestCase):
                 "GH_REPO": "kivarsha/changelog",
                 "EVENT_NAME": "workflow_run" if sweep_failure or sweep_read_failure else "issue_comment",
                 "ISSUE_NUMBER": "7", "ALLOWED_AUTHORS": '["kivarsha"]',
+                "IMPLEMENTER_MODEL": "gpt-6.2-sol", "SENSITIVE_MODEL": "gpt-6.2-astra",
                 "READ_FAILURE": "1" if sweep_read_failure else "0",
                 "ASSIGNMENT_RESPONSE": json.dumps({"assignees": [] if missing_assignment or sweep_failure else [
                     {"id": 198982749, "login": "copilot-swe-agent[bot]"}]}),
@@ -64,6 +65,9 @@ class AssignmentWorkflowTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
             if sweep_failure or sweep_read_failure:
                 self.assertTrue((root / "second").exists())
+            if (root / "assigned").exists():
+                payload = json.loads((root / "payload.json").read_text())
+                self.assertEqual(payload["agent_assignment"]["model"], expected_model)
             return (root / "assigned").exists()
 
     def fixture(self, decision=False):
@@ -114,10 +118,10 @@ class AssignmentWorkflowTests(unittest.TestCase):
         self.assertFalse(self.run_assignment(issue, comments))
         reply = {"user": {"login": "kivarsha"}, "body": "/decide B",
                  "created_at": "2026-01-03T00:00:00Z", "updated_at": "2026-01-03T00:00:00Z"}
-        self.assertTrue(self.run_assignment(issue, comments + [reply]))
+        self.assertTrue(self.run_assignment(issue, comments + [reply], expected_model="gpt-6.2-astra"))
         self.assertFalse(self.run_assignment(issue, [comments[0] | {"id": 43}, *comments[1:], reply]))
         self.assertFalse(self.run_assignment(issue, comments + [reply, reply | {"body": "/decide A"}]))
-        self.assertTrue(self.run_assignment(issue, comments + [reply, reply]))
+        self.assertTrue(self.run_assignment(issue, comments + [reply, reply], expected_model="gpt-6.2-astra"))
         self.assertFalse(self.run_assignment(issue, comments + [reply | {"body": "/decide C"}]))
         self.assertFalse(self.run_assignment(issue, comments + [reply | {"updated_at": "2026-01-04T00:00:00Z"}]))
         issue["labels"] = [{"name": "plan:posted"}]
