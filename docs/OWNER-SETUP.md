@@ -26,12 +26,14 @@ privacy gate is complete.
    jobs and their isolation have been reviewed.
 5. After the public flip in step 8, the trusted merger is implemented, and
    the environment restriction is independently verified, review and run
-   `python3 scripts/repo-settings/register_merge_app.py` on your own trusted
-   computer with Python and the GitHub CLI signed in using owner credentials.
-   Do not share its local URL. Open it and follow GitHub's registration and
-   installation screens; install only on this repository. The helper sends the
-   key directly to the `factory` environment without displaying it. The
-   registration flow has not yet been verified end to end with GitHub.
+   `python3 scripts/repo-settings/register_merge_app.py --headless` on a
+   trusted computer with Python and the GitHub CLI signed in using owner
+   credentials. Share its one-time form URL privately with the owner, who can
+   open it on a phone and follow GitHub's registration screen. Transfer the
+   returned URL through a secure channel, never chat or logs, and paste it at
+   the hidden terminal prompt. Install the App only on this repository. The
+   helper sends the key directly to the `factory` environment without
+   displaying it. The phone and GitHub registration flow is not yet verified.
 6. If the chosen planner needs a personal Copilot token, create a fine-grained
    token with only the documented Copilot Requests permission. Store it only
    where the reviewed planner isolates it from agents and PR code. Do not

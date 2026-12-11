@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Owner-only, local GitHub App manifest registration for the future merger."""
 
+import argparse
+import base64
+import getpass
 import html
 import json
 import re
@@ -49,11 +52,12 @@ def verify_environment():
         raise ValueError("The public repository and main-only factory environment must be verified first.")
 
 
-def manifest(port):
+def manifest(port=None):
+    redirect = f"http://127.0.0.1:{port}/callback" if port else f"https://github.com/{REPO}"
     return {
         "name": "Changelog Factory Merge",
         "url": f"https://github.com/{REPO}",
-        "redirect_url": f"http://127.0.0.1:{port}/callback",
+        "redirect_url": redirect,
         "public": False,
         "hook_attributes": {"url": f"https://github.com/{REPO}", "active": False},
         "default_permissions": {
@@ -64,6 +68,30 @@ def manifest(port):
         },
         "default_events": [],
     }
+
+
+def form(port=None):
+    data = html.escape(json.dumps(manifest(port)), quote=True)
+    return (
+        f'<form method="post" action="https://github.com/settings/apps/new?state={STATE}">'
+        f'<input type="hidden" name="manifest" value="{data}">'
+        '<button type="submit">Register the merge App on GitHub</button></form>'
+    )
+
+
+def callback_code(url):
+    parsed = urllib.parse.urlsplit(url)
+    params = urllib.parse.parse_qs(parsed.query, keep_blank_values=True)
+    if (
+        parsed.scheme != "https"
+        or parsed.netloc != "github.com"
+        or parsed.path != f"/{REPO}"
+        or params.get("state") != [STATE]
+        or len(params.get("code", [])) != 1
+        or not re.fullmatch(r"[A-Za-z0-9_-]{1,256}", params["code"][0])
+    ):
+        raise ValueError("Invalid registration response.")
+    return params["code"][0]
 
 
 def exchange(code):
@@ -123,13 +151,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         parsed = urllib.parse.urlsplit(self.path)
         if parsed.path == f"/start/{PATH_TOKEN}" and not parsed.query:
-            data = html.escape(json.dumps(manifest(self.server.server_port)), quote=True)
-            self.respond(
-                200,
-                f'<form method="post" action="https://github.com/settings/apps/new?state={STATE}">'
-                f'<input type="hidden" name="manifest" value="{data}">'
-                '<button type="submit">Register the merge App on GitHub</button></form>',
-            )
+            self.respond(200, form(self.server.server_port))
             return
         params = urllib.parse.parse_qs(parsed.query, keep_blank_values=True)
         if (
@@ -151,8 +173,23 @@ class Handler(BaseHTTPRequestHandler):
         self.respond(200, "Registration completed. Return to the terminal to install the App.")
 
 
-def main():
+def main(args=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--headless", action="store_true", help="print a form URL and securely paste the return URL")
+    options = parser.parse_args(args)
     verify_environment()
+    if options.headless:
+        if not sys.stdin.isatty():
+            raise ValueError("A private interactive terminal is required.")
+        encoded = base64.b64encode(form().encode()).decode("ascii")
+        print("Share this one-time form URL only with the owner:")
+        print(f"data:text/html;base64,{encoded}", flush=True)
+        print("After registration, securely paste the full return URL below; never send it in chat.")
+        returned_url = getpass.getpass("Return URL (hidden): ")
+        app = exchange(callback_code(returned_url))
+        store_app(app)
+        print(f"Install the private App only on {REPO}: https://github.com/apps/{app['slug']}/installations/new")
+        return
     with HTTPServer(("127.0.0.1", 0), Handler) as server:
         server.timeout = 1
         server.slug = None

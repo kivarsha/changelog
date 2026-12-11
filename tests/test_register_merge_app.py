@@ -84,6 +84,42 @@ class RegisterMergeAppTests(unittest.TestCase):
                 register.store_app({"pem": "synthetic", "id": 123})
         run.assert_not_called()
 
+    def test_headless_flow_requires_a_bound_return_url_and_hides_it(self):
+        returned = f"https://github.com/{register.REPO}?code=synthetic&state={register.STATE}"
+        app = {"slug": "test-app", "id": 123, "pem": "synthetic"}
+        with mock.patch.object(register, "verify_environment"), \
+             mock.patch.object(register.sys.stdin, "isatty", return_value=True), \
+             mock.patch.object(register.getpass, "getpass", return_value=returned), \
+             mock.patch.object(register, "exchange", return_value=app) as exchange, \
+             mock.patch.object(register, "store_app") as store, \
+             mock.patch("builtins.print") as output:
+            register.main(["--headless"])
+        exchange.assert_called_once_with("synthetic")
+        store.assert_called_once_with(app)
+        lines = [str(call.args[0]) for call in output.call_args_list]
+        self.assertNotIn(returned, "\n".join(lines))
+        url = next(line for line in lines if line.startswith("data:text/html;base64,"))
+        page = base64.b64decode(url.split(",", 1)[1]).decode()
+        self.assertIn("https://github.com/settings/apps/new?state=", page)
+
+    def test_headless_flow_refuses_noninteractive_input(self):
+        with mock.patch.object(register, "verify_environment"), \
+             mock.patch.object(register.sys.stdin, "isatty", return_value=False), \
+             mock.patch.object(register.getpass, "getpass") as prompt:
+            with self.assertRaises(ValueError):
+                register.main(["--headless"])
+        prompt.assert_not_called()
+
+    def test_headless_return_url_rejects_wrong_state_and_host(self):
+        for value in (
+            f"https://github.com/{register.REPO}?code=synthetic&state=wrong",
+            f"https://example.invalid/{register.REPO}?code=synthetic&state={register.STATE}",
+            "synthetic",
+        ):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                register.callback_code(value)
+
 
 if __name__ == "__main__":
     unittest.main()
+import base64
