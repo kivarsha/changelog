@@ -24,11 +24,14 @@ privacy gate is complete.
    environment's deployment policy permits only the `main` branch and is
    effective on the current GitHub plan. Do not add secrets until the trusted
    jobs and their isolation have been reviewed.
-5. After the reviewed GitHub App manifest flow is implemented, use its guided
-   registration and install the App only on this repository. Grant only the
-   documented permissions. Store its private key only in the protected
-   environment or a separate trusted service, never in the agent environment.
-   The manifest and credential exchange are not implemented yet.
+5. After the public flip in step 8, the trusted merger is implemented, and
+   the environment restriction is independently verified, review and run
+   `python3 scripts/repo-settings/register_merge_app.py` on your own trusted
+   computer with Python and the GitHub CLI signed in using owner credentials.
+   Do not share its local URL. Open it and follow GitHub's registration and
+   installation screens; install only on this repository. The helper sends the
+   key directly to the `factory` environment without displaying it. The
+   registration flow has not yet been verified end to end with GitHub.
 6. If the chosen planner needs a personal Copilot token, create a fine-grained
    token with only the documented Copilot Requests permission. Store it only
    where the reviewed planner isolates it from agents and PR code. Do not

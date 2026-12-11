@@ -71,6 +71,9 @@ automation credential has a larger blast radius and must be revocable.
   is available for public repositories owned by organizations, not this personal
   repository; strict up-to-date checks alone are not yet a proven equivalent here.
 - Use a separate narrowly scoped GitHub App for merging, with no ruleset bypass.
+  Register it only from an owner-controlled computer; the registration helper
+  does not print the one-time code or private key and checks the `factory`
+  environment before storing the key. Its live GitHub flow remains unverified.
   App-created merges must actually trigger the intended push workflows. Verify
   App identity, required-check binding and merge behavior experimentally before
   enabling it. GitHub documents a default policy blocking `pull_request_target`
