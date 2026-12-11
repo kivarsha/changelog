@@ -30,3 +30,6 @@ jobs:
           echo "$RUNNER_TEMP/ci-tools" >> "$GITHUB_PATH"
           runtime_lib="$(swiftc -print-target-info | jq -r '.paths.runtimeLibraryPaths[0]')"
           echo "LINUX_SOURCEKIT_LIB_PATH=$runtime_lib/../.." >> "$GITHUB_ENV"
+      - name: Verify agent checks
+        if: github.event_name == 'pull_request'
+        run: bash scripts/check.sh
