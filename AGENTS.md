@@ -32,3 +32,26 @@ Accepted ADRs binding. Change conflicts with one → stop, file issue labeled
 `needs:decision`. Code and docs disagree → code wins for current behavior;
 flag discrepancy, correct docs. Record consequential decisions in existing
 minimal ADR format.
+
+## Routing
+
+Show, don't tell. Lead with evidence or the question. No recap.
+
+Style:
+- Non-owner text (plan comments, PR bodies, commits, code comments, docs,
+  agent messages): `caveman` full. Commits: `caveman-commit`.
+- Owner-facing text (briefs, @mentions, digest, owner-action issues,
+  guardrail summaries, TestFlight notes, app UI copy): `humanizer`.
+- Never compress: code, commands, paths, numbers, errors, security/legal
+  wording. Never humanize factory markers, JSON, `/decide` commands.
+
+| Task | Skill |
+|---|---|
+| PR body | `pr` |
+| Edit AGENTS.md, skills, agents | `writing-for-agents` |
+| SwiftUI UI critique | `review-ios-ui-apple-hig` |
+| VoiceOver, Dynamic Type, Voice Control | `ios-accessibility` |
+| Red PR check | `diagnose-ci-gate` |
+| Commit message | `caveman-commit` |
+| Owner-facing prose | `humanizer` |
+
