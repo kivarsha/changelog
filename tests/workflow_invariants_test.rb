@@ -113,6 +113,7 @@ class WorkflowInvariantsTest < Minitest::Test
     assert FactoryWorkflowInvariants.control_plane?(["tests/workflow_invariants_test.rb"])
     assert FactoryWorkflowInvariants.control_plane?([".gitleaks.toml"])
     assert FactoryWorkflowInvariants.control_plane?(["scripts/install-ci-tools.sh"])
+    assert FactoryWorkflowInvariants.control_plane?(["tests/test_ci_concurrency.py"])
     refute FactoryWorkflowInvariants.control_plane?(["Packages/Core/Sources/Core/CareEvent.swift"])
     refute FactoryWorkflowInvariants.control_plane?(["App/FactoryView.swift"])
     assert FactoryWorkflowInvariants.control_plane?(["tests/test_command_acks.py"])
