@@ -3,7 +3,7 @@
 ## Goals and principles
 
 Routine care fast to record, easy to understand across two caregivers. One
-glance answers last feed, side or amount, estimated next feed. Minimize time
+glance should answer last feed, side or amount, estimated next feed. Minimize time
 from locked device to verified save. Log now, fix later; timers are stored
 events. Design for one hand, darkness, quiet. Never say item logged until
 saved. Label estimates as estimates, never alarms. No ads or third-party SDKs

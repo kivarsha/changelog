@@ -142,7 +142,7 @@ Each line: one concrete review item. Include one JSON code block with
 exactly these fields: `architecture`, `design`, `security`, `test`,
 `risk` (low, medium or high), `decision_needed` (boolean), `question` (string), `options` (array)
 and `recommendation` (string). Lens fields summarize checklist items.
-Routine task: empty question, options array, recommendation.
+Routine task: empty `question`, `options` array and `recommendation`.
 Decision: one question, at most three options, one recommendation, at most 43
 words combined. Owner reads these: plain words, question first. Each on one
 line, no mentions. High-risk plan or any checked sensitive-area checkbox
