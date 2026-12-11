@@ -22,11 +22,12 @@ class AutoMergeWorkflowTests(unittest.TestCase):
 
     def execute(
         self, pull, *, run_sha=SHA, conclusion="success", event_name="workflow_run",
-        event_pull_requests=None, associated_prs=None,
+        event_pull_requests=None, associated_prs=None, failed_merge_state=None,
     ):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "pull.json").write_text(json.dumps(pull))
+            (root / "after.json").write_text(json.dumps(failed_merge_state or pull))
             (root / "associated.json").write_text(json.dumps(associated_prs or [{"number": 7}]))
             event = {}
             if event_name == "workflow_run":
@@ -44,10 +45,11 @@ class AutoMergeWorkflowTests(unittest.TestCase):
                 "    case \"$*\" in\n"
                 "      *\"commits/\"*\"/pulls\"*) jq -r '.[].number' \"$FIXTURE_ROOT/associated.json\" ;;\n"
                 "      *\"pulls?state=open\"*) printf '7\\n' ;;\n"
-                "      *\"pulls/7\"*) cat \"$FIXTURE_ROOT/pull.json\" ;;\n"
+                "      *\"pulls/7\"*) if [ -f \"$FIXTURE_ROOT/failed\" ]; then cat \"$FIXTURE_ROOT/after.json\"; else cat \"$FIXTURE_ROOT/pull.json\"; fi ;;\n"
                 "      *) echo \"unmatched API: $*\" >&2; exit 1 ;;\n"
                 "    esac ;;\n"
-                "  pr) shift; printf 'pr %s\\n' \"$*\" >> \"$FIXTURE_ROOT/calls\" ;;\n"
+                "  pr) shift; printf 'pr %s\\n' \"$*\" >> \"$FIXTURE_ROOT/calls\"; "
+                "if [ \"$FAIL_MERGE\" = true ]; then touch \"$FIXTURE_ROOT/failed\"; exit 1; fi ;;\n"
                 "  *) exit 1 ;;\n"
                 "esac\n"
             )
@@ -58,11 +60,10 @@ class AutoMergeWorkflowTests(unittest.TestCase):
                 "GH_REPO": "kivarsha/changelog", "EVENT_NAME": event_name,
                 "RUN_SHA": run_sha, "RUN_CONCLUSION": conclusion,
                 "ALLOWED_AUTHORS": '["kivarsha"]',
+                "FAIL_MERGE": str(failed_merge_state is not None).lower(),
             }
             result = subprocess.run(["bash", "-c", self.script], env=env, capture_output=True, text=True)
             calls = (root / "calls").read_text().splitlines() if (root / "calls").exists() else []
-            if result.returncode != 0:
-                raise AssertionError(f"stdout: {result.stdout}\nstderr: {result.stderr}")
             return result.returncode, calls
 
     def eligible_pull(self, **overrides):
@@ -120,6 +121,16 @@ class AutoMergeWorkflowTests(unittest.TestCase):
             auto_merge={"enabled_at": "2026-01-01T00:00:00Z"},
         ))
         self.assertEqual(status, 0)
+        self.assertEqual(calls, ["pr merge 7 --repo kivarsha/changelog --disable-auto"])
+
+    def test_merge_race_only_ignores_failures_when_pull_is_closed(self):
+        pull = self.eligible_pull(auto_merge={"enabled_at": "2026-01-01T00:00:00Z"})
+        status, calls = self.execute(pull, failed_merge_state=pull | {"state": "closed"})
+        self.assertEqual(status, 0)
+        self.assertEqual(calls, ["pr merge 7 --repo kivarsha/changelog --disable-auto"])
+
+        status, calls = self.execute(pull, failed_merge_state=pull)
+        self.assertNotEqual(status, 0)
         self.assertEqual(calls, ["pr merge 7 --repo kivarsha/changelog --disable-auto"])
 
     def test_uses_trusted_events_without_pull_request_target_or_checkout(self):
