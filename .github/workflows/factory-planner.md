@@ -151,4 +151,6 @@ Decision: one question, at most three options, one recommendation, at most 43
 words combined. Owner reads these: plain words, question first. Each on one
 line, no mentions. High-risk plan or any checked sensitive-area checkbox
 requires decision.
+Include in the test checklist: stop after two red CI rounds; the weekly
+retro must flag the stalled change.
 Assign no one. Take no other actions.
