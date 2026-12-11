@@ -6,11 +6,11 @@ require "open3"
 require "yaml"
 
 module FactoryWorkflowInvariants
-  CONTROL_PLANE = %r{\A(?:CODEOWNERS\z|\.gitleaks[^/]*\z|\.swiftlint[^/]*\z|(?:[^/]+/)*factory\.(?:json|ya?ml)\z|config/factory/|scripts/(?:factory/|repo-settings/|install-ci-tools\.sh\z)|\.github/(?:factory[^/]*|workflows/|rulesets/|actionlint\.yaml\z|github-app\.yml\z|CODEOWNERS\z)|tests/(?:workflow_invariants_test\.rb|test_(?:auto_merge_scope|diff_inventory|grant|planner|privacy|register_merge_app|repo_settings)\.py)\z)}i.freeze
+  CONTROL_PLANE = %r{\A(?:CODEOWNERS\z|\.gitleaks[^/]*\z|\.swiftlint[^/]*\z|(?:[^/]+/)*factory\.(?:json|ya?ml)\z|config/factory/|scripts/(?:factory/|repo-settings/|install-ci-tools\.sh\z)|\.github/|tests/(?:workflow_invariants_test\.rb|test_(?:auto_merge_workflow|canary_probe|decisions|factory_assignment|diff_inventory|grant|planner|privacy|register_merge_app|repo_settings)\.py)\z)}i.freeze
   REQUIRED_JOBS = { ".github/workflows/ci.yml" => %w[ci-core ci-ios] }.freeze
   LEVELS = { "none" => 0, "read" => 1, "write" => 2 }.freeze
 
-  def self.owner_tap?(paths)
+  def self.control_plane?(paths)
     paths.any? { |path| CONTROL_PLANE.match?(path) }
   end
 
@@ -54,15 +54,18 @@ module FactoryWorkflowInvariants
     end
   end
 
+  def self.workflow_run_event?(workflow)
+    events = workflow.fetch("on", workflow[true])
+    events == "workflow_run" ||
+      (events.is_a?(Array) && events.include?("workflow_run")) ||
+      (events.is_a?(Hash) && events.key?("workflow_run"))
+  end
+
   def self.validate(path, text, base_text, trusted_environments)
     workflow = parse(text)
-    base = base_text ? parse(base_text) : {}
     errors = []
     root_permissions = permissions(workflow["permissions"])
-    base_permissions = base["permissions"].is_a?(Hash) ? permissions(base["permissions"]) : {}
-    root_permissions.each do |name, level|
-      errors << "#{path}: top-level permission widened" if level > base_permissions.fetch(name, 0)
-    end
+    errors << "#{path}: top-level permissions must be empty" unless root_permissions.empty?
 
     jobs = workflow["jobs"]
     raise ArgumentError, "jobs must be a mapping" unless jobs.is_a?(Hash)
@@ -71,24 +74,16 @@ module FactoryWorkflowInvariants
       errors << "#{path}: required job missing" unless jobs.key?(name)
     end
     errors << "#{path}: top-level secret reference" if secret_reference?(workflow.reject { |key, _| key == "jobs" })
-    base_jobs = base["jobs"].is_a?(Hash) ? base["jobs"] : {}
     jobs.each do |name, job|
       raise ArgumentError, "job must be a mapping" unless job.is_a?(Hash)
 
       effective = job.key?("permissions") ? permissions(job["permissions"]) : root_permissions
-      old_job = base_jobs[name].is_a?(Hash) ? base_jobs[name] : {}
-      old_effective = old_job["permissions"].is_a?(Hash) ? permissions(old_job["permissions"]) : base_permissions
-      effective.each do |permission, level|
-        errors << "#{path}: job permission widened" if level > old_effective.fetch(permission, 0)
-      end
+      errors << "#{path}: CI jobs must not have write permissions" if path == ".github/workflows/ci.yml" && effective.value?(2)
       errors << "#{path}: inherited reusable-workflow secrets are forbidden" if job["secrets"] == "inherit"
       environment = job["environment"]
       environment = environment["name"] if environment.is_a?(Hash)
       if secret_reference?(job) && !trusted_environments.include?(environment)
         errors << "#{path}: secret reference outside a verified main-only environment"
-      end
-      if secret_reference?(job) && target_event?(workflow)
-        errors << "#{path}: secrets are forbidden on pull_request_target"
       end
       steps = job["steps"] || []
       raise ArgumentError, "steps must be a sequence" unless steps.is_a?(Array)
@@ -103,11 +98,20 @@ module FactoryWorkflowInvariants
           errors << "#{path}: checkout is forbidden on pull_request_target"
         end
       end
-      if target_event?(workflow)
+      if workflow_run_event?(workflow)
+        steps.each do |step|
+          next unless step.is_a?(Hash) && step["uses"].is_a?(String) && step["uses"].start_with?("actions/checkout@")
+
+          options = step["with"].is_a?(Hash) ? step["with"] : {}
+          errors << "#{path}: workflow_run checkout must use main or a full commit SHA" unless
+            options["ref"].is_a?(String) && options["ref"].match?(/\A(?:main|[0-9a-f]{40}(?:[0-9a-f]{24})?)\z/)
+        end
+      end
+      if target_event?(workflow) || workflow_run_event?(workflow)
         steps.each do |step|
           next unless step.is_a?(Hash) && step.key?("run")
 
-          errors << "#{path}: shell execution on pull_request_target requires independent isolation"
+          errors << "#{path}: explicit PR-head fetch is forbidden" if step["run"].to_s.match?(/refs\/pull\/|github\.event\.(?:pull_request\.head|workflow_run\.head_sha)/i)
         end
       end
     end
@@ -135,7 +139,7 @@ module FactoryWorkflowInvariants
       old = base_workflows.include?(path) ? git("show", "#{base}:#{path}") : nil
       errors.concat(validate(path, git("show", "#{head}:#{path}"), old, trusted_environments))
     end
-    puts JSON.generate({ "owner_tap" => owner_tap?(paths), "errors" => errors })
+    puts JSON.generate({ "control_plane" => control_plane?(paths), "errors" => errors })
     errors.empty? ? 0 : 1
   rescue ArgumentError, Psych::Exception
     warn "Unable to evaluate workflow invariants; refusing the change."

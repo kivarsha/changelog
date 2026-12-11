@@ -1,0 +1,101 @@
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+from tests.test_planner import example
+
+
+WORKFLOW = Path(__file__).resolve().parents[1] / ".github/workflows/factory-assign.yml"
+FORM = ("### Problem\nSynthetic idea\n### Desired outcome\nSynthetic result\n"
+        "### Acceptance criteria\nSynthetic test\n### Sensitive areas\n"
+        "- [ ] Data or privacy\n- [ ] Money or billing\n- [ ] Authentication or authorization\n")
+
+
+class AssignmentWorkflowTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        source = subprocess.run(
+            ["ruby", "-ryaml", "-rjson", "-e",
+             'puts JSON.generate(YAML.safe_load(File.read(ARGV[0]))["jobs"]["assign"]["steps"][0]["run"])',
+             str(WORKFLOW)], check=True, stdout=subprocess.PIPE, text=True,
+        )
+        cls.script = json.loads(source.stdout)
+
+    def run_assignment(self, issue, comments, edited_at=None):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "issue.json").write_text(json.dumps(issue))
+            (root / "comments.json").write_text(json.dumps([comments]))
+            (root / "edits.json").write_text(json.dumps({"data": {"repository": {"issue": {"lastEditedAt": edited_at}}}}))
+            mock = root / "gh"
+            mock.write_text(
+                "#!/bin/sh\n"
+                "case \"$*\" in\n"
+                "  *--input*) touch \"$FIXTURE_ROOT/assigned\" ;;\n"
+                "  *graphql*) cat \"$FIXTURE_ROOT/edits.json\" ;;\n"
+                "  *comments?*) cat \"$FIXTURE_ROOT/comments.json\" ;;\n"
+                "  *) cat \"$FIXTURE_ROOT/issue.json\" ;;\n"
+                "esac\n"
+            )
+            mock.chmod(0o755)
+            env = os.environ | {
+                "PATH": f"{root}:{os.environ['PATH']}", "FIXTURE_ROOT": str(root),
+                "GH_REPO": "kivarsha/changelog", "EVENT_NAME": "issue_comment",
+                "ISSUE_NUMBER": "7", "ALLOWED_AUTHORS": '["kivarsha"]',
+            }
+            result = subprocess.run(["bash", "-c", self.script], env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return (root / "assigned").exists()
+
+    def fixture(self, decision=False):
+        issue = {
+            "state": "open", "body": FORM, "user": {"login": "kivarsha"},
+            "labels": [{"name": "plan:posted"}], "assignees": [],
+        }
+        data = example()
+        if decision:
+            data.update(decision_needed=True, question="Which option?", options=["One", "Two"], recommendation="One")
+            issue["labels"].append({"name": "needs:decision"})
+        plan = "<!-- factory-plan:v1 -->\n```json\n" + json.dumps(data) + "\n```"
+        bot = {"id": 41898282}
+        comments = [
+            {"user": bot, "body": plan, "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z"},
+            {"user": bot, "body": "<!-- factory-input:v1:" + hashlib.sha256(FORM.encode()).hexdigest() + " -->",
+             "created_at": "2026-01-02T00:00:00Z", "updated_at": "2026-01-02T00:00:00Z"},
+        ]
+        if decision:
+            comments.append({"user": bot, "body": "<!-- factory-decision:v1 -->",
+                             "created_at": "2026-01-02T00:00:00Z", "updated_at": "2026-01-02T00:00:00Z"})
+        return issue, comments
+
+    def test_routine_plan_and_changed_issue(self):
+        issue, comments = self.fixture()
+        self.assertTrue(self.run_assignment(issue, comments))
+        self.assertFalse(self.run_assignment(issue | {"body": FORM + "changed"}, comments))
+        self.assertFalse(self.run_assignment(issue, comments, "2026-01-03T00:00:00Z"))
+        self.assertFalse(self.run_assignment(issue | {"labels": issue["labels"] + [{"name": "factory:halt"}]}, comments))
+        self.assertFalse(self.run_assignment(issue | {"assignees": [{"login": "copilot-swe-agent[bot]"}]}, comments))
+        self.assertFalse(self.run_assignment(issue | {"user": {"login": "outsider"}}, comments))
+        self.assertFalse(self.run_assignment(issue, comments + [comments[0]]))
+        sensitive = FORM.replace("[ ] Data", "[x] Data")
+        comments[1]["body"] = "<!-- factory-input:v1:" + hashlib.sha256(sensitive.encode()).hexdigest() + " -->"
+        self.assertFalse(self.run_assignment(issue | {"body": sensitive}, comments))
+
+    def test_decision_needs_a_later_unedited_owner_reply(self):
+        issue, comments = self.fixture(decision=True)
+        self.assertFalse(self.run_assignment(issue, comments))
+        reply = {"user": {"login": "kivarsha"}, "body": "/decide B",
+                 "created_at": "2026-01-03T00:00:00Z", "updated_at": "2026-01-03T00:00:00Z"}
+        self.assertTrue(self.run_assignment(issue, comments + [reply]))
+        self.assertFalse(self.run_assignment(issue, comments + [reply | {"body": "/decide C"}]))
+        self.assertFalse(self.run_assignment(issue, comments + [reply | {"updated_at": "2026-01-04T00:00:00Z"}]))
+        issue["labels"] = [{"name": "plan:posted"}]
+        self.assertFalse(self.run_assignment(issue, comments + [reply]))
+
+
+if __name__ == "__main__":
+    unittest.main()

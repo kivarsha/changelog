@@ -8,10 +8,26 @@ from dataclasses import dataclass
 _LOGIN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?\Z")
 _MAX_PLAN_BYTES = 16384
 _LENSES = ("architecture", "design", "security", "test")
+_SENSITIVE_OPTIONS = ("Data or privacy", "Money or billing", "Authentication or authorization")
 
 
 class InvalidPlan(ValueError):
     pass
+
+
+def form_requires_decision(body: str) -> bool:
+    if not isinstance(body, str):
+        raise InvalidPlan("invalid idea form")
+    for heading in ("Problem", "Desired outcome", "Acceptance criteria", "Sensitive areas"):
+        if len(re.findall(rf"(?m)^### {re.escape(heading)}\s*$", body)) != 1:
+            raise InvalidPlan("invalid idea form")
+    checked = False
+    for label in _SENSITIVE_OPTIONS:
+        matches = re.findall(rf"(?m)^- \[([ xX])\] {re.escape(label)}\s*$", body)
+        if len(matches) != 1:
+            raise InvalidPlan("invalid idea form")
+        checked |= matches[0].lower() == "x"
+    return checked
 
 
 def admitted(actor: str, author: str, allowed_logins: frozenset[str]) -> bool:
@@ -36,6 +52,7 @@ class Plan:
     test: str
     risk: str
     decision_needed: bool
+    question: str
     options: tuple[str, ...]
     recommendation: str
 
@@ -66,7 +83,7 @@ def parse_plan(raw: str) -> Plan:
         data = json.loads(raw, object_pairs_hook=_object)
     except (ValueError, RecursionError):
         raise InvalidPlan("invalid plan") from None
-    keys = {*_LENSES, "risk", "decision_needed", "options", "recommendation"}
+    keys = {*_LENSES, "risk", "decision_needed", "question", "options", "recommendation"}
     if not isinstance(data, dict) or set(data) != keys:
         raise InvalidPlan("invalid plan")
     lenses = {name: _text(data[name]) for name in _LENSES}
@@ -79,14 +96,17 @@ def parse_plan(raw: str) -> Plan:
         raise InvalidPlan("invalid plan")
     options = tuple(_text(option) for option in options)
     recommendation = _text(data["recommendation"], allow_empty=True)
+    question = _text(data["question"], allow_empty=True)
     if needed:
-        if not options or not recommendation:
+        if not question.endswith("?") or question.count("?") != 1 or not options or not recommendation:
             raise InvalidPlan("invalid plan")
-        if len(" ".join((*options, recommendation)).split()) > 60:
+        if any("@" in value or "\n" in value or "\r" in value for value in (question, *options, recommendation)):
             raise InvalidPlan("invalid plan")
-    elif options or recommendation:
+        if len(" ".join((question, "@kivarsha", *options, recommendation)).split()) + len(options) + 13 > 60:
+            raise InvalidPlan("invalid plan")
+    elif question or options or recommendation:
         raise InvalidPlan("invalid plan")
-    return Plan(**lenses, risk=risk, decision_needed=needed, options=options, recommendation=recommendation)
+    return Plan(**lenses, risk=risk, decision_needed=needed, question=question, options=options, recommendation=recommendation)
 
 
 def parse_comment(body: str) -> Plan:

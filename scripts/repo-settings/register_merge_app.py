@@ -65,7 +65,6 @@ def manifest(port=None):
             "contents": "write",
             "pull_requests": "write",
             "checks": "write",
-            "issues": "write",
             "statuses": "read",
         },
         "default_events": [],

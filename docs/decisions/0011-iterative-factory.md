@@ -15,12 +15,9 @@ strict CI checks, but scope and privacy checks are deferred until the loop
 works; this iteration is not the final security boundary.
 
 Next, complete the outstanding privacy and hardening checks and introduce the
-public ruleset. Use GitHub's strict checks and native auto-merge. The intended
-control-plane owner tap is an `owner-merge`
-label applied by the owner after the relevant head revision, with a
-plain-language guardrail summary in the PR. This supersedes the manual
-merge-button decision in 0010. Do not treat the label timestamp alone as
-proof that the owner approved the current head.
+public ruleset. Use GitHub's strict checks and native auto-merge. The owner
+subsequently chose automatic control-plane merges with the compensating
+controls recorded in 0010; those controls are not yet enforced.
 
 Signing and TestFlight follow public hardening; shared backend work follows
 that.

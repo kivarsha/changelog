@@ -14,33 +14,50 @@ credentials or denylist contents in repository content, logs or chat.
    with no extra hosts except those needed for builds. Verify agents have no
    access to environment secrets or private inputs. Workflow-run approval
    was disabled by the owner on 2026-12-11.
-3. Only after the planner and credential isolation have been reviewed, open
+3. Before adding real tokens, set `COPILOT_GITHUB_TOKEN` and
+   `GH_AW_AGENT_TOKEN` in the `factory` environment to two distinct random
+   synthetic values, each `FACTORY_CANARY_` followed by exactly 64 lowercase
+   hexadecimal characters. Never reuse either value as a credential. Run the
+   **Synthetic factory isolation canary** workflow on `main`; it checks
+   selected sandbox paths and attempts a connection to a local sink, without
+   printing the values. Then dispatch it on a non-main ref and verify the
+   environment policy denies the job. Inspect the run and its outputs for
+   accidental exposure without repeating canary values.
+4. The canary is a bounded surrogate, not a model run or proof that all
+   reachable paths are clear. After the synthetic test passes and the planner
+   setup is independently reviewed, replace only `COPILOT_GITHUB_TOKEN` with
+   the real inference token for a live planner test. Keep
+   `GH_AW_AGENT_TOKEN` synthetic until the live isolation review is complete.
+5. To create the inference token, open
    [fine-grained personal access tokens](https://github.com/settings/personal-access-tokens)
-   on the phone and select **Generate new token**. For the assignment token,
-   select the owner's account as resource owner, **Only select repositories**
-   and `changelog`. Set repository permissions **Actions**, **Contents**,
-   **Issues** and **Pull requests** to **Read and write**; **Metadata** is
-   automatically **Read-only**. Choose an expiration, generate and copy it.
-4. On the repository page, open **Settings > Environments > factory >
-   Environment secrets > Add secret**. Name it `GH_AW_AGENT_TOKEN`, paste the
-   assignment token and save. Do not use repository secrets. Never send the
+   on the phone and select **Generate new token**. Select the owner's account
+   and only `changelog`. Under **Account permissions**, set **Copilot Requests**
+   to **Read-only**; grant no additional repository permissions. Choose an
+   expiration, generate and copy it.
+6. On the repository page, open **Settings > Environments > factory >
+   Environment secrets** and replace `COPILOT_GITHUB_TOKEN` with the inference
+   token. Do not use repository secrets. Never send the
    token in chat or paste it into an issue.
-5. Create a separate fine-grained token for inference, selecting the owner's
-   account and only `changelog`. Under **Account permissions**, set **Copilot
-   Requests** to **Read-only**; grant no additional repository permissions.
-   Generate and copy it, then add it to the same `factory` environment as
-   `COPILOT_GITHUB_TOKEN`. Record the expiration privately and renew both
-   tokens before they expire.
-6. Verify **Enable automations** is available for Agent Merge and test that
+7. After the live isolation review, create the separate assignment token with
+   **Only select repositories** and `changelog`. Set repository permissions
+   **Actions**, **Contents**, **Issues** and **Pull requests** to **Read and
+   write**; **Metadata** is automatically **Read-only**. Replace
+   `GH_AW_AGENT_TOKEN` in the same environment. Record expirations privately
+   and renew both tokens before they expire.
+8. After both reviews, set the Actions repository variable
+   `FACTORY_PLANNER_ENABLED` to `true`. The default author allowlist is
+   `kivarsha`. Keep the planner disabled until its isolation and assignment
+   checks have passed.
+9. Verify **Enable automations** is available for Agent Merge and test that
    it can repair failed CI on a same-repository PR. Agent Merge does not
    merge PRs. Verify commit authors and trailers on a synthetic test before
    relying on public agent commits; a profile display name can be personal.
-7. In **Billing and licensing > Budgets and alerts**, set a $50 monthly
+10. In **Billing and licensing > Budgets and alerts**, set a $50 monthly
    Actions budget and verify whether it stops usage at the limit. Monitor
    Copilot and other AI usage separately.
 
 The planner, credential isolation and automatic assignment are not yet
-verified. Do not create the tokens until step 3's review is complete.
+verified. Do not use real tokens before the staged checks above.
 Fine-grained token requirements are documented for
 [assignment](https://github.github.com/gh-aw/reference/copilot-cloud-agent/#authentication)
 and [inference](https://github.github.com/gh-aw/reference/auth/#copilot_github_token).

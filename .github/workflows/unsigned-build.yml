@@ -3,11 +3,43 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  schedule:
+    - cron: '17 */6 * * *'
 
 permissions: {}
 
+concurrency:
+  group: unsigned-build-${{ github.sha }}
+  cancel-in-progress: false
+
 jobs:
+  resolve:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      build: ${{ steps.result.outputs.build }}
+    steps:
+      - name: Check for an existing build on scheduled sweeps
+        id: result
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          if [ "$EVENT_NAME" = schedule ]; then
+            runs="$(gh run list --workflow unsigned-build.yml --commit "$HEAD_SHA" --status success --limit 1 --json databaseId)"
+            if [ "$(printf '%s' "$runs" | jq 'length')" -gt 0 ]; then
+              echo "build=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+          echo "build=true" >> "$GITHUB_OUTPUT"
   build:
+    needs: resolve
+    if: needs.resolve.outputs.build == 'true'
     runs-on: ${{ vars.IOS_RUNNER || 'xcode-27' }}
     timeout-minutes: 30
     permissions:

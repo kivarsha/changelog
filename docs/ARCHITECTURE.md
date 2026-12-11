@@ -49,14 +49,27 @@ decides consequential options, not routine PRs. One-way doors need a
 cross-family council when verified tooling supports it.
 
 The walking skeleton aims to plan, implement, test, merge and produce
-an unsigned simulator build. Native auto-merge uses the factory App and the
+an unsigned simulator build. Native auto-merge uses the workflow token and the
 strict CI ruleset; the planner and end-to-end loop are not yet verified.
 The simulator artifact is not a signed device build or a TestFlight release.
+Merges made with the workflow token may not trigger a push workflow, so a
+six-hour sweep builds the latest unbuilt `main` revision. Intermediate merges
+can be batched into that artifact.
 
-The later public factory requires strict checks, trusted scope/privacy gates,
-and an owner tap for control-plane changes. Those controls are not yet
-implemented or verified. Signing and TestFlight follow the public hardening
-iteration.
+The later public factory requires trusted scope/privacy gates and an independent
+cross-family review for control-plane changes. These controls are not yet
+implemented or verified. Signing and TestFlight follow public hardening.
+
+Consequential decisions are intended to reach the owner in a brief on the idea
+issue, assigned and mentioning `@kivarsha`. The owner replies `/decide A`,
+`/decide B`, `/decide C` or `/approve`. One unanswered reminder follows after
+48 hours; one-way doors never proceed on silence. Parked briefs lead the weekly
+digest. Guardrail changes, halts, generic privacy hits and repeated unrepairable
+CI failures also mention the owner; routine work stays silent. These
+notification and reminder paths still need implementation and a phone-push
+test.
+The reminder exists in the candidate workflow; processing owner replies,
+the weekly digest and the other escalation triggers are not yet verified.
 
 Actions has a planned $50 monthly cap; AI and other usage need separate
 limits. Escalate unresolved decisions, failed security gates, suspected

@@ -1,8 +1,8 @@
 import json
 import unittest
 
-from scripts.factory.planner import InvalidPlan, admitted, parse_comment, parse_plan
-from scripts.factory.planner_followup import published_plan
+from scripts.factory.planner import InvalidPlan, admitted, form_requires_decision, parse_comment, parse_plan
+from scripts.factory.planner_followup import decision_brief, published_plan
 
 
 def example():
@@ -13,6 +13,7 @@ def example():
         "test": "Exercise the error path.",
         "risk": "low",
         "decision_needed": False,
+        "question": "",
         "options": [],
         "recommendation": "",
     }
@@ -29,14 +30,26 @@ class AdmissionTests(unittest.TestCase):
 
 
 class PlanTests(unittest.TestCase):
+    def test_form_sensitive_options_force_a_decision(self):
+        form = ("### Problem\nx\n### Desired outcome\nx\n### Acceptance criteria\nx\n"
+                "### Sensitive areas\n- [ ] Data or privacy\n- [ ] Money or billing\n"
+                "- [ ] Authentication or authorization\n")
+        self.assertFalse(form_requires_decision(form))
+        self.assertTrue(form_requires_decision(form.replace("[ ] Data", "[x] Data")))
+        with self.assertRaises(InvalidPlan):
+            form_requires_decision(form.replace("### Sensitive areas", "### Other"))
+
     def test_valid_routine_and_decision_plans(self):
         plan = parse_plan(json.dumps(example()))
         self.assertFalse(plan.decision_needed)
         decision = example()
-        decision.update(decision_needed=True, options=["Option A", "Option B"], recommendation="Choose A")
+        decision.update(decision_needed=True, question="Which option?", options=["Option A", "Option B"], recommendation="Choose A")
         plan = parse_plan(json.dumps(decision))
         self.assertEqual(plan.options, ("Option A", "Option B"))
         self.assertTrue(plan.decision_needed)
+        brief = decision_brief(plan)
+        self.assertEqual(brief.splitlines()[0], "Which option? @kivarsha")
+        self.assertLessEqual(len(brief.split()), 60)
 
     def test_rejects_missing_lens_and_ambiguous_decisions(self):
         cases = []
@@ -45,6 +58,7 @@ class PlanTests(unittest.TestCase):
         cases.append(missing)
         for changes in (
             {"decision_needed": True},
+            {"decision_needed": True, "question": "Which?", "options": ["@all"], "recommendation": "A"},
             {"decision_needed": False, "options": ["Option A"]},
             {"decision_needed": True, "options": ["A", "B", "C", "D"], "recommendation": "A"},
             {"decision_needed": True, "options": ["word " * 60], "recommendation": "A"},

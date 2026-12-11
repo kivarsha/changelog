@@ -6,6 +6,7 @@ on:
   status-comment: false
 if: >-
   vars.FACTORY_PLANNER_ENABLED == 'true' &&
+  contains(fromJSON(vars.FACTORY_ALLOWED_AUTHORS || '["kivarsha"]'), github.actor) &&
   contains(fromJSON(vars.FACTORY_ALLOWED_AUTHORS || '["kivarsha"]'), github.event.issue.user.login)
 environment: factory
 permissions:
@@ -21,6 +22,7 @@ tools:
 safe-outputs:
   report-failed-jobs: false
   report-failure-as-issue: false
+  create-issue: false
   add-comment:
     target: triggering
     max: 1
@@ -36,6 +38,7 @@ jobs:
     if: >-
       needs.pre_activation.outputs.activated == 'true' &&
       vars.FACTORY_PLANNER_ENABLED == 'true' &&
+      contains(fromJSON(vars.FACTORY_ALLOWED_AUTHORS || '["kivarsha"]'), github.actor) &&
       contains(fromJSON(vars.FACTORY_ALLOWED_AUTHORS || '["kivarsha"]'), github.event.issue.user.login)
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -75,6 +78,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}
           COMMENT_ID: ${{ needs.safe_outputs.outputs.comment_id }}
+          ISSUE_BODY: ${{ github.event.issue.body }}
         run: python3 -m scripts.factory.planner_followup
       - name: Route decision to owner
         if: steps.plan.outputs.decision_needed == 'true'
@@ -83,17 +87,26 @@ jobs:
           GH_REPO: ${{ github.repository }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}
         run: |
+          count="$(gh api --paginate --slurp "repos/$GH_REPO/issues/$ISSUE_NUMBER/comments?per_page=100" |
+            jq '[.[][] | select(.user.id == 41898282 and (.body | contains("<!-- factory-decision:v1 -->")))] | length')"
+          if [ "$count" = 0 ]; then
+            gh issue comment "$ISSUE_NUMBER" --body-file "$RUNNER_TEMP/decision-brief.txt"
+          elif [ "$count" != 1 ]; then
+            echo "::error::Multiple decision briefs exist."
+            exit 1
+          fi
           gh label create needs:decision --color c26b00 --force
           gh issue edit "$ISSUE_NUMBER" --add-label needs:decision --add-assignee kivarsha
-      - name: Assign Copilot
-        if: steps.plan.outputs.decision_needed == 'false'
+      - name: Record input revision and publish readiness
         env:
-          GH_TOKEN: ${{ secrets.GH_AW_AGENT_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}
+          INPUT_HASH: ${{ steps.plan.outputs.input_hash }}
         run: |
-          printf '%s\n' '{"assignees":["copilot-swe-agent[bot]"],"agent_assignment":{"base_branch":"main"}}' |
-            gh api --method POST "repos/$GH_REPO/issues/$ISSUE_NUMBER/assignees" --input - --silent
+          gh issue comment "$ISSUE_NUMBER" --body "<!-- factory-input:v1:$INPUT_HASH -->"
+          gh label create plan:posted --color 146b3a --force
+          gh issue edit "$ISSUE_NUMBER" --add-label plan:posted
 ---
 
 Plan this issue using only the supplied issue text and repository files.
@@ -106,8 +119,10 @@ four checklist lines beginning exactly `- [ ] Architecture/simplicity:`,
 `- [ ] Design/accessibility:`, `- [ ] Security/privacy:`, and `- [ ] Test:`.
 Describe a concrete review item on each line. Include one JSON code block
 with exactly these fields: `architecture`, `design`, `security`, `test`,
-`risk` (low, medium or high), `decision_needed` (boolean), `options` (array)
+`risk` (low, medium or high), `decision_needed` (boolean), `question` (string), `options` (array)
 and `recommendation` (string). The lens fields summarize those checklist
-items. For a routine task, use an empty options array and recommendation.
-For a decision, give at most three options and a recommendation, using at most
-60 words combined. Do not assign anyone or perform other actions.
+items. For a routine task, use an empty question, options array and recommendation.
+For a decision, give one question, at most three options and a recommendation,
+using at most 50 words combined. Keep each on one line and do not include
+mentions. If any sensitive-area checkbox is checked, a decision is required.
+Do not assign anyone or perform other actions.

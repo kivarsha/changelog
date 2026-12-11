@@ -13,14 +13,14 @@ SPEC.loader.exec_module(inventory)
 
 
 class DiffInventoryTests(unittest.TestCase):
-    def test_control_plane_always_needs_owner_tap(self):
+    def test_control_plane_paths_are_classified(self):
         for path in (
             ".github/workflows/ci.yml", "scripts/factory/privacy.py", "scripts/repo-settings/apply.sh",
-            "tests/test_auto_merge_scope.py", "tests/test_planner.py",
+            "tests/test_planner.py",
         ):
             with self.subTest(path=path):
                 result = inventory.classify([("D", path)])
-                self.assertTrue(result["owner_tap"])
+                self.assertTrue(result["control_plane"])
                 self.assertTrue(result["sensitive"])
 
     def test_existing_tests_are_protected_but_new_tests_are_not(self):
@@ -42,17 +42,17 @@ class DiffInventoryTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(
                     inventory.classify([("M", path)]),
-                    {"owner_tap": False, "sensitive": False, "architecture_update_required": False},
+                    {"control_plane": False, "sensitive": False, "architecture_update_required": False},
                 )
 
     def test_project_changes_are_sensitive_without_requiring_architecture_update(self):
         self.assertEqual(
             inventory.classify([("M", "project.yml")]),
-            {"owner_tap": False, "sensitive": True, "architecture_update_required": False},
+            {"control_plane": False, "sensitive": True, "architecture_update_required": False},
         )
 
     def test_factory_configuration_and_privacy_manifests_remain_protected(self):
-        self.assertTrue(inventory.classify([("M", "config/factory/settings.yml")])["owner_tap"])
+        self.assertTrue(inventory.classify([("M", "config/factory/settings.yml")])["control_plane"])
         self.assertTrue(inventory.classify([("M", "App/PrivacyInfo.xcprivacy")])["sensitive"])
 
     def test_git_diff_includes_rename_source(self):

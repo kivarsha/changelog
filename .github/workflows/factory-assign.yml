@@ -1,0 +1,102 @@
+name: Assign planned ideas
+on:
+  workflow_run:
+    workflows: [Factory Planner]
+    types: [completed]
+  issue_comment: # zizmor: ignore[dangerous-triggers]
+    types: [created]
+
+permissions: {}
+
+concurrency:
+  group: factory-assign
+  cancel-in-progress: false
+
+jobs:
+  assign:
+    if: >-
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.event == 'issues') ||
+      (github.event_name == 'issue_comment' &&
+       github.event.comment.user.login == 'kivarsha' &&
+       !github.event.issue.pull_request)
+    runs-on: ubuntu-24.04
+    environment: factory
+    timeout-minutes: 10
+    permissions: {}
+    steps:
+      - name: Verify live issue state and assign Copilot
+        env:
+          GH_TOKEN: ${{ secrets.GH_AW_AGENT_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          ALLOWED_AUTHORS: ${{ vars.FACTORY_ALLOWED_AUTHORS || '["kivarsha"]' }}
+        run: |
+          set -euo pipefail
+          jq -e 'type == "array" and length > 0 and all(.[]; type == "string")' <<<"$ALLOWED_AUTHORS" >/dev/null
+          if [ "$EVENT_NAME" = issue_comment ]; then
+            numbers="$ISSUE_NUMBER"
+          else
+            numbers="$(gh api --paginate --slurp "repos/$GH_REPO/issues?state=open&labels=plan%3Aposted&per_page=100" |
+              jq -r '.[][] | select(has("pull_request") | not) | .number')"
+          fi
+          issue_file="$(mktemp)"
+          comments_file="$(mktemp)"
+          edits_file="$(mktemp)"
+          trap 'rm -f "$issue_file" "$comments_file" "$edits_file"' EXIT
+          while IFS= read -r number; do
+            [[ "$number" =~ ^[1-9][0-9]*$ ]] || continue
+            gh api "repos/$GH_REPO/issues/$number" > "$issue_file"
+            gh api --paginate --slurp "repos/$GH_REPO/issues/$number/comments?per_page=100" > "$comments_file"
+            gh api graphql -f query='query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){issue(number:$number){lastEditedAt}}}' \
+              -f owner="${GH_REPO%%/*}" -f name="${GH_REPO#*/}" -F number="$number" > "$edits_file"
+            input_hash="$(jq -jr '.body // ""' "$issue_file" | sha256sum | cut -d' ' -f1)"
+            if ! jq -en --slurpfile issues "$issue_file" --slurpfile pages "$comments_file" --slurpfile edits "$edits_file" \
+              --argjson allowed "$ALLOWED_AUTHORS" --arg hash "$input_hash" '
+                $issues[0] as $issue | ($pages[0] | add // []) as $comments |
+                [$issue.labels[].name] as $labels |
+                [$comments[] | select(.user.id == 41898282 and .created_at == .updated_at and
+                  (.body | contains("<!-- factory-plan:v1 -->")))] as $plans |
+                [$comments[] | select(.user.id == 41898282 and .created_at == .updated_at and
+                  .body == ("<!-- factory-input:v1:" + $hash + " -->"))] as $inputs |
+                [$comments[] | select(.user.id == 41898282 and .created_at == .updated_at and
+                  (.body | contains("<!-- factory-decision:v1 -->")))] as $briefs |
+                (try ($plans[0].body | capture("(?s)```json\\s*\\n(?<json>.*?)\\n```").json | fromjson) catch null) as $plan |
+                ($issue.body // "") as $body |
+                ($issue.state == "open" and ($issue | has("pull_request") | not) and
+                 ($allowed | any(. == $issue.user.login)) and
+                 ($labels | index("plan:posted") != null and index("factory:halt") == null) and
+                 ([$issue.assignees[] | select(.login != "kivarsha")] | length == 0) and
+                 ($plans | length == 1) and ($inputs | length == 1) and
+                 ($edits[0].data.repository.issue != null) and
+                 (($edits[0].data.repository.issue.lastEditedAt == null) or
+                  ($edits[0].data.repository.issue.lastEditedAt < $plans[0].created_at)) and
+                 all(["Problem", "Desired outcome", "Acceptance criteria", "Sensitive areas"][];
+                   . as $heading | ([$body | match("(?m)^### " + $heading + "\\s*$"; "g")] | length) == 1) and
+                 all(["Data or privacy", "Money or billing", "Authentication or authorization"][];
+                   . as $option | ([$body | match("(?m)^- \\[[ xX]\\] " + $option + "\\s*$"; "g")] | length) == 1) and
+                 ($plan.decision_needed | type == "boolean") and
+                 (if ($labels | index("needs:decision")) == null then
+                    $plan.decision_needed == false and
+                    ($body | test("(?m)^- \\[[xX]\\] (Data or privacy|Money or billing|Authentication or authorization)\\s*$") | not)
+                  else
+                    $plan.decision_needed == true and ($briefs | length == 1) and
+                    ($plan.options | type == "array" and length >= 1 and length <= 3) and
+                    any($comments[];
+                      .user.login == "kivarsha" and .created_at == .updated_at and
+                      .created_at > $briefs[0].created_at and
+                      ((.body | gsub("^\\s+|\\s+$"; "")) as $reply |
+                        $reply == "/approve" or
+                        (if ($reply | test("^/decide [ABC]$")) then
+                          (["A", "B", "C"] | index($reply[-1:])) < ($plan.options | length)
+                         else false end)))
+                  end))
+              ' >/dev/null; then
+              continue
+            fi
+            printf '%s\n' '{"assignees":["copilot-swe-agent[bot]"],"agent_assignment":{"base_branch":"main"}}' |
+              gh api --method POST "repos/$GH_REPO/issues/$number/assignees" --input - --silent
+          done <<<"$numbers"

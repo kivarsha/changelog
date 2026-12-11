@@ -44,6 +44,16 @@ jobs:
             -ignore 'unexpected key "queue" for "concurrency" section' \
             .github/workflows/factory-planner.lock.yml
           zizmor --offline .github/workflows
+      - name: Verify the planner lock
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/gh-aw" \
+            https://github.com/github/gh-aw/releases/download/v1.4.8/linux-amd64
+          echo '706ecc3eb412d19e0fa4059c87bf8e18c945e61d1e599792697e76886a567826  '"$RUNNER_TEMP/gh-aw" | sha256sum -c
+          chmod +x "$RUNNER_TEMP/gh-aw"
+          "$RUNNER_TEMP/gh-aw" compile factory-planner \
+            --action-tag 8320375318b28229673a6b518c5208d774f7f30c \
+            --no-check-update --no-logo --actionlint=false --zizmor=false
+          git diff --exit-code -- .github/workflows/factory-planner.lock.yml
 
   ci-core:
     name: ci-core

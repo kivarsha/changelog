@@ -22,3 +22,12 @@ body:
       label: Acceptance criteria
     validations:
       required: true
+  - type: checkboxes
+    id: sensitive
+    attributes:
+      label: Sensitive areas
+      description: Check every area affected by this idea.
+      options:
+        - label: Data or privacy
+        - label: Money or billing
+        - label: Authentication or authorization
