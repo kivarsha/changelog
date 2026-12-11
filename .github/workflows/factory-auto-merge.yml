@@ -15,7 +15,6 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
-      actions: read
       contents: write
       pull-requests: write
     steps:
@@ -80,30 +79,7 @@ jobs:
               fi
               auto_requested=false
             fi
-            watchdog_authorized=false
-            watchdog_run="$(jq -r '
-              if .user.id == 41898282 then
-                (.body // "" | try capture("<!-- factory-watchdog:branch:v1:(?<run>[1-9][0-9]*) -->").run catch "")
-              else "" end
-            ' <<<"$pull")"
-            if [[ "$watchdog_run" =~ ^[1-9][0-9]*$ ]]; then
-              watchdog_info="$(gh api "repos/$GH_REPO/actions/runs/$watchdog_run")"
-              if jq -e '
-                .path == ".github/workflows/factory-watchdog.yml" and .head_branch == "main" and
-                (.event == "schedule" or .event == "workflow_dispatch") and
-                .status == "completed"
-              ' <<<"$watchdog_info" >/dev/null; then
-                watchdog_log="$(gh run view "$watchdog_run" --repo "$GH_REPO" --log)"
-                if printf '%s\n' "$watchdog_log" |
-                  sed -n 's/^.*factory-metric:v1 //p' |
-                  jq -s -e --argjson number "$number" \
-                    'any(.[]; .version == 1 and .action == "draft_created" and .number == $number)' >/dev/null; then
-                  watchdog_authorized=true
-                fi
-              fi
-            fi
-            eligible="$(jq -r --arg repo "$GH_REPO" --argjson allowed "$ALLOWED_AUTHORS" \
-              --argjson watchdog_authorized "$watchdog_authorized" '
+            eligible="$(jq -r --arg repo "$GH_REPO" --argjson allowed "$ALLOWED_AUTHORS" '
               . as $pr | ([.labels[].name]) as $labels |
               .head.repo.full_name == $repo and .draft == false and
               ($labels | index("factory:halt") == null) and
@@ -112,8 +88,7 @@ jobs:
                  index("factory:major-pending") == null and index("needs:decision") == null)
                else
                 (($allowed | index($pr.user.login)) != null or
-                 ($pr.user.type == "Bot" and $pr.user.id == 198982749) or
-                 ($pr.user.id == 41898282 and $watchdog_authorized))
+                 ($pr.user.type == "Bot" and $pr.user.id == 198982749))
                end)
             ' <<<"$pull")"
             if [ "$eligible" = true ]; then

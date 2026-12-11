@@ -1,6 +1,7 @@
 """Reconcile stalled factory work using live GitHub state."""
 
 from datetime import datetime, timedelta, timezone
+import hashlib
 import json
 import os
 import re
@@ -12,9 +13,9 @@ from urllib.parse import quote
 BOT_ID = 41898282
 COPILOT_ID = 198982749
 DEPENDABOT_ID = 49699333
-MENTION = "<!-- factory-watchdog:copilot:v1:"
 OWNER_MARKER = "<!-- factory-watchdog:owner:v1 -->"
-BRANCH_MARKER = "<!-- factory-watchdog:branch:v1:"
+REPORT_MARKER = "<!-- factory-watchdog:report:v1 -->"
+STATE_MARKER = "<!-- factory-watchdog:state:v1 "
 REQUIRED_CHECKS = {"ci-core", "ci-ios"}
 
 
@@ -92,29 +93,19 @@ def check_state(number):
     return ("green", None) if all(check["state"] == "SUCCESS" for check in required) else ("unknown", None)
 
 
-def last_mention(comments, sha):
-    marker = MENTION + sha + " -->"
-    matches = [comment for comment in comments if comment["user"]["id"] == BOT_ID and
-               marker in comment.get("body", "")]
-    return max(matches, key=lambda comment: comment["created_at"], default=None)
-
-
 def owner_ping_recent(comments, now):
     return any(comment["user"]["id"] == BOT_ID and OWNER_MARKER in comment.get("body", "") and
                age(now, comment["created_at"]) < timedelta(days=1) for comment in comments)
 
 
-def plan_action(pull, checks, red_since, comments, now):
+def stalled(pull, checks, red_since, now):
     if not pull["draft"] and checks != "red":
-        return None
+        return False
     if age(now, pull["updated_at"]) < timedelta(hours=2):
-        return None
+        return False
     if not pull["draft"] and (red_since is None or age(now, red_since) < timedelta(hours=2)):
-        return None
-    mention = last_mention(comments, pull["head"]["sha"])
-    if mention is None:
-        return "copilot"
-    return "owner" if age(now, mention["created_at"]) >= timedelta(hours=2) else None
+        return False
+    return True
 
 
 def unchanged(repo, pull):
@@ -124,6 +115,7 @@ def unchanged(repo, pull):
 
 
 def process_branches(repo, now):
+    found = {}
     pulls = api(f"repos/{repo}/pulls?state=all&per_page=100", paginate=True)
     existing = {pull["head"]["ref"] for pull in pulls if pull["head"]["repo"] and
                 pull["head"]["repo"]["full_name"] == repo}
@@ -142,23 +134,13 @@ def process_branches(repo, now):
         live = api(f"repos/{repo}/branches/{encoded}")
         if live["commit"]["sha"] != sha:
             continue
-        run_id = os.environ["GITHUB_RUN_ID"]
-        if not re.fullmatch(r"[1-9][0-9]*", run_id):
-            raise ValueError("invalid watchdog run")
-        output = run("pr", "create", "--repo", repo, "--base", "main", "--head", name,
-                     "--draft", "--title", f"Finish {name}", "--body",
-                     f"Branch: `{name}`\n\n{BRANCH_MARKER}{run_id} -->")
-        match = re.search(r"/pull/([1-9][0-9]*)\s*$", output)
-        if not match:
-            raise ValueError("missing created PR number")
-        metric("draft_created", int(match.group(1)))
+        found[f"branch:{name}"] = {"fingerprint": sha, "text": f"- Branch: `{name}`"}
+    return found
 
 
 def process_pulls(repo, allowed, now):
+    found = {}
     pulls = api(f"repos/{repo}/pulls?state=open&base=main&per_page=100", paginate=True)
-    since = quote((now - timedelta(days=1)).isoformat(), safe="")
-    recent = api(f"repos/{repo}/issues/comments?since={since}&per_page=100", paginate=True)
-    owner_pinged = owner_ping_recent(recent, now)
     dispatch_merge = False
     for pull in pulls:
         if (not trusted_pull(pull, repo, allowed) or
@@ -168,29 +150,78 @@ def process_pulls(repo, allowed, now):
         checks, red_since = ("unknown", None) if pull["draft"] else check_state(number)
         if checks == "green" and not pull["draft"] and pull.get("auto_merge") is None:
             dispatch_merge = True
-        comments = api(f"repos/{repo}/issues/{number}/comments?per_page=100", paginate=True)
-        action = plan_action(pull, checks, red_since, comments, now)
-        if action is None or not unchanged(repo, pull):
+        if not stalled(pull, checks, red_since, now) or not unchanged(repo, pull):
             continue
-        if action == "copilot":
-            marker = MENTION + pull["head"]["sha"] + " -->"
-            body = f"@copilot Please finish this draft or fix the failing checks. {marker}"
-            write(f"repos/{repo}/issues/{number}/comments", "-f", f"body={body}")
-            metric("copilot_requested", number)
-        else:
-            labels = {label["name"] for label in pull["labels"]}
-            if "factory:stalled" not in labels:
-                run("label", "create", "factory:stalled", "--repo", repo, "--color", "b60205", "--force")
-                write(f"repos/{repo}/issues/{number}/labels", "-f", "labels[]=factory:stalled")
-                metric("stalled_labeled", number)
-            if not owner_pinged:
-                body = f"@kivarsha Please take a look at this PR. Copilot hasn't made progress for two hours. {OWNER_MARKER}"
-                write(f"repos/{repo}/issues/{number}/comments", "-f", f"body={body}")
-                metric("owner_notified", number)
-                owner_pinged = True
+        fingerprint = hashlib.sha256(
+            (pull["head"]["sha"] + pull["updated_at"]).encode()
+        ).hexdigest()
+        reason = "draft" if pull["draft"] else "red checks"
+        found[f"pr:{number}"] = {"fingerprint": fingerprint, "text": f"- #{number}: {reason}"}
     if dispatch_merge:
         run("workflow", "run", "factory-auto-merge.yml", "--repo", repo, "--ref", "main")
         metric("merge_reconcile_requested")
+    return found
+
+
+def report_state(body):
+    match = re.search(re.escape(STATE_MARKER) + r"(\{[^\n]*\}) -->", body)
+    if not match:
+        raise ValueError("missing report state")
+    state = json.loads(match.group(1))
+    if not isinstance(state, dict):
+        raise ValueError("invalid report state")
+    for key, entry in state.items():
+        if (not isinstance(key, str) or not isinstance(entry, dict) or
+                not isinstance(entry.get("fingerprint"), str) or
+                not isinstance(entry.get("since"), str)):
+            raise ValueError("invalid report entry")
+        timestamp(entry["since"])
+    return state
+
+
+def process_report(repo, found, now):
+    issues = api(f"repos/{repo}/issues?state=open&per_page=100", paginate=True)
+    reports = [issue for issue in issues if "pull_request" not in issue and
+               issue["user"]["id"] == BOT_ID and REPORT_MARKER in (issue.get("body") or "")]
+    if len(reports) > 1:
+        raise ValueError("multiple watchdog reports")
+    report = reports[0] if reports else None
+    if not report and not found:
+        return
+    previous = report_state(report["body"]) if report else {}
+    state = {}
+    for key, item in sorted(found.items()):
+        old = previous.get(key, {})
+        since = old.get("since") if old.get("fingerprint") == item["fingerprint"] else None
+        state[key] = {"fingerprint": item["fingerprint"], "since": since or now.isoformat()}
+    lines = [found[key]["text"] for key in sorted(found)] or ["No stalled work."]
+    body = (REPORT_MARKER + "\n" + STATE_MARKER + json.dumps(state, sort_keys=True) +
+            " -->\n\n" + "\n".join(lines))
+    if not report:
+        labels = api(f"repos/{repo}/labels?per_page=100", paginate=True)
+        if not any(label["name"] == "factory:stalled" for label in labels):
+            run("label", "create", "factory:stalled", "--repo", repo, "--color", "b60205")
+            metric("stalled_label_created")
+        output = run("api", "--method", "POST", f"repos/{repo}/issues",
+                     "-f", "title=Factory stalled work", "-f", f"body={body}",
+                     "-f", "labels[]=factory:stalled")
+        number = json.loads(output)["number"]
+        metric("report_created", number)
+    else:
+        number = report["number"]
+        if "factory:stalled" not in {label["name"] for label in report["labels"]}:
+            write(f"repos/{repo}/issues/{number}/labels", "-f", "labels[]=factory:stalled")
+            metric("report_labeled", number)
+        if report["body"] != body:
+            run("api", "--method", "PATCH", f"repos/{repo}/issues/{number}", "-f", f"body={body}")
+            metric("report_updated", number)
+    if any(age(now, entry["since"]) >= timedelta(hours=2) for entry in state.values()):
+        since = quote((now - timedelta(days=1)).isoformat(), safe="")
+        comments = api(f"repos/{repo}/issues/comments?since={since}&per_page=100", paginate=True)
+        if not owner_ping_recent(comments, now):
+            write(f"repos/{repo}/issues/{number}/comments", "-f",
+                  f"body=@kivarsha Please check the stalled work listed above. {OWNER_MARKER}")
+            metric("owner_notified", number)
 
 
 def label_since(repo, number, name):
@@ -229,16 +260,25 @@ def main():
         raise ValueError("invalid author allowlist")
     now = datetime.now(timezone.utc)
     failures = []
+    found = {}
     for name, operation, args in (
         ("branches", process_branches, (repo, now)),
         ("pull requests", process_pulls, (repo, set(allowed), now)),
         ("issues", process_issues, (repo, now, os.environ.get("FACTORY_ASSIGN_ENABLED") == "true")),
     ):
         try:
-            operation(*args)
+            result = operation(*args)
+            if name != "issues":
+                found.update(result)
         except (KeyError, OSError, TypeError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
             print(f"Watchdog {name} failed: {type(error).__name__}", file=sys.stderr)
             failures.append(name)
+    if not any(name in failures for name in ("branches", "pull requests")):
+        try:
+            process_report(repo, found, now)
+        except (KeyError, OSError, TypeError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+            print(f"Watchdog report failed: {type(error).__name__}", file=sys.stderr)
+            failures.append("report")
     if failures:
         raise RuntimeError("watchdog reconciliation incomplete")
 
