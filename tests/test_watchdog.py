@@ -200,3 +200,35 @@ class WatchdogTests(unittest.TestCase):
             pulls.assert_called_once()
             issues.assert_called_once()
             report.assert_not_called()
+
+    def test_probe_only_comments_on_marked_halted_owner_draft(self):
+        repo = "kivarsha/changelog"
+        target = pull(draft=True, body=watchdog.PROBE_MARKER,
+                      labels=[{"name": "factory:halt"}])
+        with patch.dict(os.environ, {"GITHUB_ACTOR": "kivarsha"}), \
+             patch.object(watchdog, "api", side_effect=[target, []]), \
+             patch.object(watchdog, "write") as write, patch.object(watchdog, "metric") as metric:
+            watchdog.probe_copilot(repo, "7")
+            self.assertIn("@copilot", write.call_args.args[-1])
+            metric.assert_called_once_with("copilot_probe", 7)
+        with patch.dict(os.environ, {"GITHUB_ACTOR": "kivarsha"}), \
+             patch.object(watchdog, "api", return_value=target | {"labels": []}), \
+             patch.object(watchdog, "write") as write:
+            with self.assertRaises(ValueError):
+                watchdog.probe_copilot(repo, "7")
+            write.assert_not_called()
+        with patch.dict(os.environ, {"GITHUB_ACTOR": "other"}), \
+             patch.object(watchdog, "api") as api:
+            with self.assertRaises(ValueError):
+                watchdog.probe_copilot(repo, "7")
+            api.assert_not_called()
+
+    def test_probe_is_idempotent(self):
+        target = pull(draft=True, body=watchdog.PROBE_MARKER,
+                      labels=[{"name": "factory:halt"}])
+        comment = {"user": {"id": watchdog.BOT_ID}, "body": watchdog.PROBE_MARKER}
+        with patch.dict(os.environ, {"GITHUB_ACTOR": "kivarsha"}), \
+             patch.object(watchdog, "api", side_effect=[target, [comment]]), \
+             patch.object(watchdog, "write") as write:
+            watchdog.probe_copilot("kivarsha/changelog", "7")
+            write.assert_not_called()

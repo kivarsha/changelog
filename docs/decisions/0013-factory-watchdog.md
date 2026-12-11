@@ -17,3 +17,5 @@ their own gates. Emit structured metric events for actions.
 The watchdog cannot create PRs, merge, close work, or bypass existing
 controllers. Automated repair requires a separately verified agent trigger.
 GitHub API failures fail the run; unverified state is not treated as success.
+An owner-dispatched probe may mention Copilot only on a marked, halted,
+owner-authored synthetic draft. Remove the probe after the live test.

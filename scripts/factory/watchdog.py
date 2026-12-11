@@ -16,6 +16,7 @@ DEPENDABOT_ID = 49699333
 OWNER_MARKER = "<!-- factory-watchdog:owner:v1 -->"
 REPORT_MARKER = "<!-- factory-watchdog:report:v1 -->"
 STATE_MARKER = "<!-- factory-watchdog:state:v1 "
+PROBE_MARKER = "<!-- factory-watchdog:probe:v1 -->"
 REQUIRED_CHECKS = {"ci-core", "ci-ios"}
 
 
@@ -253,8 +254,32 @@ def process_issues(repo, now, assign_enabled):
             break
 
 
+def probe_copilot(repo, value):
+    if os.environ.get("GITHUB_ACTOR") != "kivarsha" or not re.fullmatch(r"[1-9][0-9]*", value):
+        raise ValueError("invalid probe dispatch")
+    number = int(value)
+    pull = api(f"repos/{repo}/pulls/{number}")
+    labels = {label["name"] for label in pull["labels"]}
+    if not (pull["state"] == "open" and pull["draft"] and
+            pull["user"]["login"] == "kivarsha" and pull["base"]["ref"] == "main" and
+            pull["head"]["repo"] is not None and pull["head"]["repo"]["full_name"] == repo and
+            "factory:halt" in labels and PROBE_MARKER in (pull.get("body") or "")):
+        raise ValueError("invalid probe pull request")
+    comments = api(f"repos/{repo}/issues/{number}/comments?per_page=100", paginate=True)
+    if any(comment["user"]["id"] == BOT_ID and PROBE_MARKER in comment.get("body", "")
+           for comment in comments):
+        return
+    body = "@copilot Synthetic trigger test: reply TEST_ACK and do not change files. " + PROBE_MARKER
+    write(f"repos/{repo}/issues/{number}/comments", "-f", f"body={body}")
+    metric("copilot_probe", number)
+
+
 def main():
     repo = os.environ["GH_REPO"]
+    probe = os.environ.get("FACTORY_PROBE_PR", "")
+    if probe:
+        probe_copilot(repo, probe)
+        return
     allowed = json.loads(os.environ["FACTORY_ALLOWED_AUTHORS"])
     if not isinstance(allowed, list) or not allowed or not all(isinstance(user, str) for user in allowed):
         raise ValueError("invalid author allowlist")
