@@ -81,6 +81,20 @@ jobs:
           ISSUE_BODY: ${{ github.event.issue.body }}
           ISSUE_TITLE: ${{ github.event.issue.title }}
         run: python3 -m scripts.factory.planner_followup
+      - name: Remove an unverified plan so it can be retried
+        if: failure() && steps.plan.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          COMMENT_ID: ${{ needs.safe_outputs.outputs.comment_id }}
+        run: |
+          [[ "$COMMENT_ID" =~ ^[1-9][0-9]*$ ]]
+          gh api "repos/$GH_REPO/issues/comments/$COMMENT_ID" |
+            jq -e --arg url "https://api.github.com/repos/$GH_REPO/issues/$ISSUE_NUMBER" \
+              '.user.id == 41898282 and .issue_url == $url and .created_at == .updated_at and
+               (.body | contains("Factory plan (v1)"))' >/dev/null
+          gh api --method DELETE "repos/$GH_REPO/issues/comments/$COMMENT_ID"
       - name: Route decision to owner
         if: steps.plan.outputs.decision_needed == 'true'
         env:
@@ -125,7 +139,7 @@ with exactly these fields: `architecture`, `design`, `security`, `test`,
 and `recommendation` (string). The lens fields summarize those checklist
 items. For a routine task, use an empty question, options array and recommendation.
 For a decision, give one question, at most three options and a recommendation,
-using at most 50 words combined. Keep each on one line and do not include
+using at most 43 words combined. Keep each on one line and do not include
 mentions. A high-risk plan or any checked sensitive-area checkbox requires a
 decision.
 Do not assign anyone or perform other actions.

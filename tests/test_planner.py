@@ -1,4 +1,8 @@
 import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
 import unittest
 
 from scripts.factory.planner import InvalidPlan, admitted, form_requires_decision, parse_comment, parse_plan
@@ -72,6 +76,42 @@ class PlanTests(unittest.TestCase):
         for item in cases:
             with self.subTest(item=item), self.assertRaises(InvalidPlan):
                 parse_plan(json.dumps(item))
+
+    def test_prompt_word_limit_fits_the_published_brief(self):
+        data = example()
+        data.update(decision_needed=True, question="word " * 38 + "question?",
+                    options=["One", "Two", "Three"], recommendation="One")
+        brief = decision_brief(parse_plan(json.dumps(data)))
+        self.assertLessEqual(len(brief.split()), 60)
+
+    def test_failed_plan_cleanup_only_removes_the_expected_bot_comment(self):
+        source = subprocess.run(
+            ["ruby", "-ryaml", "-rjson", "-e",
+             'doc = File.read(ARGV[0]).split("---", 3)[1]; '
+             'puts JSON.generate(YAML.safe_load(doc)["jobs"]["route"]["steps"][2]["run"])',
+             str(Path(__file__).resolve().parents[1] / ".github/workflows/factory-planner.md")],
+            check=True, stdout=subprocess.PIPE, text=True,
+        )
+        script = json.loads(source.stdout)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            mock = root / "gh"
+            mock.write_text('#!/bin/sh\ncase "$*" in *DELETE*) touch "$FIXTURE_ROOT/deleted" ;; '
+                            '*) cat "$FIXTURE_ROOT/comment.json" ;; esac\n')
+            mock.chmod(0o755)
+            env = os.environ | {"PATH": f"{root}:{os.environ['PATH']}", "FIXTURE_ROOT": str(root),
+                                "GH_REPO": "kivarsha/changelog", "ISSUE_NUMBER": "7", "COMMENT_ID": "42"}
+            comment = {"user": {"id": 41898282}, "body": "Factory plan (v1)",
+                       "issue_url": "https://api.github.com/repos/kivarsha/changelog/issues/7",
+                       "created_at": "time", "updated_at": "time"}
+            (root / "comment.json").write_text(json.dumps(comment))
+            self.assertEqual(subprocess.run(["bash", "-e", "-c", script], env=env, capture_output=True).returncode, 0)
+            self.assertTrue((root / "deleted").exists())
+            (root / "deleted").unlink()
+            comment["user"]["id"] = 1
+            (root / "comment.json").write_text(json.dumps(comment))
+            self.assertNotEqual(subprocess.run(["bash", "-e", "-c", script], env=env, capture_output=True).returncode, 0)
+            self.assertFalse((root / "deleted").exists())
 
     def test_rejects_duplicate_keys_and_large_or_malformed_output(self):
         for raw in ('{"risk":"low","risk":"high"}', "not json", "x" * 16385):

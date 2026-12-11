@@ -25,7 +25,7 @@ class AssignmentWorkflowTests(unittest.TestCase):
         )
         cls.script = json.loads(source.stdout)
 
-    def run_assignment(self, issue, comments, edited_at=None, missing_assignment=False):
+    def run_assignment(self, issue, comments, edited_at=None, missing_assignment=False, sweep_failure=False):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "issue.json").write_text(json.dumps(issue))
@@ -35,25 +35,31 @@ class AssignmentWorkflowTests(unittest.TestCase):
             mock.write_text(
                 "#!/bin/sh\n"
                 "case \"$*\" in\n"
-                "  *--input*) touch \"$FIXTURE_ROOT/assigned\"; printf '%s\\n' \"$ASSIGNMENT_RESPONSE\" ;;\n"
+                "  *--input*) touch \"$FIXTURE_ROOT/assigned\"; "
+                "case \"$*\" in *issues/8/assignees*) touch \"$FIXTURE_ROOT/second\"; "
+                "printf '%s\\n' '{\"assignees\":[{\"id\":198982749}]}' ;; "
+                "*) printf '%s\\n' \"$ASSIGNMENT_RESPONSE\" ;; esac ;;\n"
                 "  *graphql*) cat \"$FIXTURE_ROOT/edits.json\" ;;\n"
                 "  *comments?*) cat \"$FIXTURE_ROOT/comments.json\" ;;\n"
+                "  *'issues?state=open'*) printf '%s\\n' '[[{\"number\":7},{\"number\":8}]]' ;;\n"
                 "  *) cat \"$FIXTURE_ROOT/issue.json\" ;;\n"
                 "esac\n"
             )
             mock.chmod(0o755)
             env = os.environ | {
                 "PATH": f"{root}:{os.environ['PATH']}", "FIXTURE_ROOT": str(root),
-                "GH_REPO": "kivarsha/changelog", "EVENT_NAME": "issue_comment",
+                "GH_REPO": "kivarsha/changelog", "EVENT_NAME": "workflow_run" if sweep_failure else "issue_comment",
                 "ISSUE_NUMBER": "7", "ALLOWED_AUTHORS": '["kivarsha"]',
-                "ASSIGNMENT_RESPONSE": json.dumps({"assignees": [] if missing_assignment else [
+                "ASSIGNMENT_RESPONSE": json.dumps({"assignees": [] if missing_assignment or sweep_failure else [
                     {"id": 198982749, "login": "copilot-swe-agent[bot]"}]}),
             }
             result = subprocess.run(["bash", "-c", self.script], env=env, capture_output=True, text=True)
-            if missing_assignment:
+            if missing_assignment or sweep_failure:
                 self.assertNotEqual(result.returncode, 0)
             else:
                 self.assertEqual(result.returncode, 0, result.stderr)
+            if sweep_failure:
+                self.assertTrue((root / "second").exists())
             return (root / "assigned").exists()
 
     def fixture(self, decision=False):
@@ -84,6 +90,7 @@ class AssignmentWorkflowTests(unittest.TestCase):
         self.assertFalse(self.run_assignment(issue | {"body": FORM + "changed"}, comments))
         self.assertFalse(self.run_assignment(issue | {"title": "Different idea"}, comments))
         self.run_assignment(issue, comments, missing_assignment=True)
+        self.run_assignment(issue, comments, sweep_failure=True)
         self.assertFalse(self.run_assignment(issue, comments, "2026-01-03T00:00:00Z"))
         self.assertFalse(self.run_assignment(issue | {"labels": issue["labels"] + [{"name": "factory:halt"}]}, comments))
         self.assertFalse(self.run_assignment(issue | {"assignees": [{"login": "copilot-swe-agent[bot]"}]}, comments))
@@ -103,6 +110,8 @@ class AssignmentWorkflowTests(unittest.TestCase):
         reply = {"user": {"login": "kivarsha"}, "body": "/decide B",
                  "created_at": "2026-01-03T00:00:00Z", "updated_at": "2026-01-03T00:00:00Z"}
         self.assertTrue(self.run_assignment(issue, comments + [reply]))
+        self.assertFalse(self.run_assignment(issue, comments + [reply, reply | {"body": "/decide A"}]))
+        self.assertTrue(self.run_assignment(issue, comments + [reply, reply]))
         self.assertFalse(self.run_assignment(issue, comments + [reply | {"body": "/decide C"}]))
         self.assertFalse(self.run_assignment(issue, comments + [reply | {"updated_at": "2026-01-04T00:00:00Z"}]))
         issue["labels"] = [{"name": "plan:posted"}]

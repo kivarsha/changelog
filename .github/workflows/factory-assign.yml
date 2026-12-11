@@ -48,6 +48,7 @@ jobs:
           comments_file="$(mktemp)"
           edits_file="$(mktemp)"
           trap 'rm -f "$issue_file" "$comments_file" "$edits_file"' EXIT
+          failed=0
           while IFS= read -r number; do
             [[ "$number" =~ ^[1-9][0-9]*$ ]] || continue
             gh api "repos/$GH_REPO/issues/$number" > "$issue_file"
@@ -89,19 +90,22 @@ jobs:
                   else
                     $plan.decision_needed == true and ($briefs | length == 1) and
                     ($plan.options | type == "array" and length >= 1 and length <= 3) and
-                    any($comments[];
-                      .user.login == "kivarsha" and .created_at == .updated_at and
-                      .created_at > $briefs[0].created_at and
-                      ((.body | gsub("^\\s+|\\s+$"; "")) as $reply |
-                        $reply == "/approve" or
-                        (if ($reply | test("^/decide [ABC]$")) then
-                          (["A", "B", "C"] | index($reply[-1:])) < ($plan.options | length)
-                         else false end)))
+                    ([$comments[] | select(.user.login == "kivarsha" and
+                       .created_at == .updated_at and .created_at > $briefs[0].created_at) |
+                       (.body | gsub("^\\s+|\\s+$"; "")) |
+                       select(. as $reply | $reply == "/approve" or
+                         (if ($reply | test("^/decide [ABC]$")) then
+                           (["A", "B", "C"] | index($reply[-1:])) < ($plan.options | length)
+                          else false end))] | unique | length == 1)
                   end))
               ' >/dev/null; then
               continue
             fi
-            printf '%s\n' '{"assignees":["copilot-swe-agent[bot]"],"agent_assignment":{"base_branch":"main"}}' |
+            if ! printf '%s\n' '{"assignees":["copilot-swe-agent[bot]"],"agent_assignment":{"base_branch":"main"}}' |
               gh api --method POST "repos/$GH_REPO/issues/$number/assignees" --input - |
-              jq -e 'any(.assignees[]; .id == 198982749 or .login == "copilot-swe-agent[bot]")' >/dev/null
+              jq -e 'any(.assignees[]; .id == 198982749 or .login == "copilot-swe-agent[bot]")' >/dev/null; then
+              echo "::error::Copilot assignment failed for issue #$number."
+              failed=1
+            fi
           done <<<"$numbers"
+          exit "$failed"
