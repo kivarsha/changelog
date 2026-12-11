@@ -12,5 +12,5 @@ widgets and shortcuts. Say "Saved" only after a locally verified write.
 Keep Android possible.
 
 ## Consequences
-Offline reconciliation and privacy need explicit design before implementation.
-No backend is implemented in Phase 1A.
+Offline reconciliation, privacy need explicit design before implementation.
+No backend implemented in Phase 1A.

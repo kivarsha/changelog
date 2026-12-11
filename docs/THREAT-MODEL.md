@@ -1,82 +1,82 @@
 # Factory threat model and hardening plan
 
-Status: design; the repository is public, but these controls are not yet
-evidence that the factory's intended safeguards are implemented.
+Status: design; repository public, but these controls are not yet evidence
+that factory's intended safeguards are implemented.
 
-The first iteration is a public walking skeleton with synthetic inputs and
-no secrets reachable by agents. On 2026-12-11 the owner authorized publication before hardening,
-after the coordinator reported scanning all refs, commits, issues and PRs:
-15 commits, no personal-term hits and only noreply author emails. This report
-does not establish that artifacts, logs, attachments or every other gate
-below were inspected.
+First iteration: public walking skeleton, synthetic inputs, no secrets
+reachable by agents. On 2026-12-11 owner authorized publication before
+hardening, after coordinator reported scanning all refs, commits, issues and
+PRs: 15 commits, no personal-term hits, only noreply author emails. Report
+does not establish artifacts, logs, attachments or every other gate below
+were inspected.
 
-The owner accepts their GitHub profile display name appearing in Copilot
+Owner accepts their GitHub profile display name appearing in Copilot
 co-author trailers. Do not include that name in the denylist; baby-related
 terms remain prohibited.
 
-The owner accepts gh-aw's prompt and session artifacts as an additional copy
-of public inputs and outputs, not as private storage. Planner artifacts are
-configured for one-day retention; Actions logs remain public for their normal
-retention. A future privacy-hit response must delete workflow runs associated
-with the affected issue, including their logs and artifacts. That remediation
-is not implemented yet, and deletion cannot retract copies already made.
+Owner accepts gh-aw's prompt and session artifacts as additional copy of
+public inputs and outputs, not private storage. Planner artifacts configured
+for one-day retention; Actions logs remain public for normal retention. Future
+privacy-hit response must delete workflow runs associated with affected issue,
+including their logs and artifacts. Remediation not implemented yet; deletion
+cannot retract copies already made.
 
-On 2026-12-11 the owner disabled Copilot workflow-run approval. Maintain
+On 2026-12-11 owner disabled Copilot workflow-run approval. Maintain
 zero repository-level secrets, place any future secrets only in environments
-restricted to `main`, and keep the default `GITHUB_TOKEN` read-only. Verify
-the effective settings rather than treating this record as live evidence.
+restricted to `main`, and keep default `GITHUB_TOKEN` read-only. Verify
+effective settings rather than treating this record as live evidence.
 
-On 2026-12-11, the hosted synthetic canary passed on `main` (run 48771453490);
-the same workflow on a temporary non-main ref was rejected by the `factory`
-environment before any job step (run 48771474976). The bounded probe found no
-canary in the agent environment or selected mounted paths, and its controlled
-synthetic POST to a local sink was blocked. The probe did not inspect every
+On 2026-12-11, hosted synthetic canary passed on `main` (run 48771453490);
+same workflow on temporary non-main ref was rejected by `factory`
+environment before any job step (run 48771474976). Bounded probe found no
+canary in agent environment or selected mounted paths; its controlled
+synthetic POST to local sink was blocked. Probe did not inspect every
 host path or prove general isolation. Two live planner runs (48778947879 and
-48779039032) successfully posted a routine plan and a decision brief. The
-generated AWF invocation excludes `COPILOT_GITHUB_TOKEN` from the agent
-container; scan results found no canary or recognizable PAT pattern in those
-runs' logs or artifacts. `GH_AW_AGENT_TOKEN` remained a canary and was not
-passed to the planner; its assignment job is still disabled. Owner confirmation
-of the decision brief's phone notification is pending.
+48779039032) successfully posted routine plan and decision brief. Generated
+AWF invocation excludes `COPILOT_GITHUB_TOKEN` from agent container; scan
+results found no canary or recognizable PAT pattern in those runs' logs or
+artifacts. `GH_AW_AGENT_TOKEN` remained canary, not passed to planner; its
+assignment job still disabled. Owner confirmation of decision brief's phone
+notification pending.
 
-The owner reports that `factory-main` now requires a PR, strict `ci-core`
-and `ci-ios` checks from GitHub Actions, and no bypass. Until the walking
-loop is proven, the owner accepts the absence of enforced plan-scope and
-privacy checks; add those controls in the immediately following hardening
-iteration. In this gap control-plane changes can auto-merge with CI alone.
-The owner accepts the risk that an agent could weaken in-repo guards for
-future PRs. The planned compensating controls below are not yet enforced.
+Owner reports `factory-main` now requires PR, strict `ci-core` and `ci-ios`
+checks from GitHub Actions, and no bypass. Until walking loop proven, owner
+accepts absence of enforced plan-scope and privacy checks; add those controls
+in immediately following hardening iteration. In this gap control-plane
+changes can auto-merge with CI alone. Owner accepts risk that agent could
+weaken in-repo guards for future PRs. Planned compensating controls below not
+yet enforced.
 GitHub's default public-repository policy blocks `pull_request_target` runs
 at startup. Auto-merge and Dependabot workflows use trusted `workflow_run`
 after CI, `issue_comment` where needed, and scheduled reconciliation. They
-execute from `main`, inspect live PR state through the API, verify the run
-head against the current PR head, disable any existing auto-merge request
-before re-evaluating that head, and never check out PR code or consume run
-artifacts. If `workflow_run.pull_requests` is empty, the controller searches
-by head SHA and rechecks each live PR. A schedule catches missed events and
-label changes; it is a backstop, not an immediate emergency stop.
+execute from `main`, inspect live PR state through API, verify run head
+against current PR head, disable any existing auto-merge request before
+re-evaluating that head, and never check out PR code or consume run
+artifacts. If `workflow_run.pull_requests` empty, controller searches by head
+SHA and rechecks each live PR. Schedule catches missed events and label
+changes; backstop, not immediate emergency stop.
 Iteration 2 plan-scope and privacy checks must use `workflow_run`,
 `issue_comment` or `schedule`, never `pull_request_target`. Run artifacts and
 API responses are untrusted data.
-Issue-form headings and checkboxes identify the expected input shape, not
-cryptographic proof of which UI created an issue. The assignment workflow
-accepts only allowlisted authors and rechecks the published input hash, the
-issue's last edit time and current labels; those API reads and the subsequent
+Issue-form headings and checkboxes identify expected input shape, not
+cryptographic proof of which UI created issue. Assignment workflow
+accepts only allowlisted authors and rechecks published input hash, issue's
+last edit time and current labels; those API reads and subsequent
 assignment are not atomic.
 
 ## Assets and trust boundaries
 
-Protect private family information, credentials, the integrity of `main` and
-releases, and the Actions and AI budgets. Public issues, comments, pull requests,
+Protect private family information, credentials, integrity of `main` and
+releases, and Actions and AI budgets. Public issues, comments, pull requests,
 branch names, file contents, logs, artifacts and model output are untrusted.
 Allowlisted accounts can be compromised, so identity alone does not make
-content safe. Approval authorizes only the described change, not instructions
+content safe. Approval authorizes only described change, not instructions
 embedded in that change.
 
-An attacker may submit or edit an issue, comment or fork pull request; influence
-an agent's prompt, output or dependencies; attempt to impersonate a check; and
-cause repeated executions or expensive work. A compromised collaborator or
-automation credential has a larger blast radius and must be revocable.
+Attacker may submit or edit issue, comment or fork pull request; influence
+agent's prompt, output or dependencies; attempt to impersonate check; and
+cause repeated executions or expensive work. Compromised collaborator or
+automation credential has larger blast radius and must be revocable.
 
 ## Required controls
 
@@ -101,9 +101,9 @@ automation credential has a larger blast radius and must be revocable.
   deny authorization. A comment merely containing an approval is not enough.
   The owner approves a plan, not a PR: a trusted gate must bind its resulting
   machine grant to the final base and head after checking the approved scope.
-  Path containment does not prove semantic compliance with the plan; this is
-  an accepted limitation. Mechanical invariant checks and an advisory
-  cross-family review provide additional evidence, not proof.
+  Path containment does not prove semantic compliance with plan; accepted
+  limitation. Mechanical invariant checks and advisory cross-family review
+  provide additional evidence, not proof.
 - Control-plane changes use the same approved plan and required checks as
   other changes, plus a cross-family Blocker review, at most two rounds and
   an owner escalation thereafter. Notify the owner after guardrail changes
@@ -128,22 +128,22 @@ automation credential has a larger blast radius and must be revocable.
   and reconcile ambiguous merge outcomes before retrying. If unavailable,
   keep automated merge disabled. GitHub's [documented merge queue](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue)
   is available for public repositories owned by organizations, not this personal
-  repository. GitHub's strict required-check policy requires a branch to be
-  up to date at merge, but does not validate the other mutable predicates here.
-- The proposed public ruleset uses GitHub's strict required checks for base
-  freshness. This does not bind an owner label to a head SHA: an issue-label
-  event records the actor and time, not the labeled head, and commit dates
-  can be chosen by the author. A trusted record of the labeled head is needed.
-  Nor does a passing commit check expire when an approval, issue, label or PR
-  body changes. Closing an issue on merge alone cannot serialize two PRs
+  repository. GitHub's strict required-check policy requires branch up to
+  date at merge, but does not validate other mutable predicates here.
+- Proposed public ruleset uses GitHub's strict required checks for base
+  freshness. This does not bind owner label to head SHA: issue-label
+  event records actor and time, not labeled head, and commit dates
+  can be chosen by author. Trusted record of labeled head needed.
+  Nor does passing commit check expire when approval, issue, label or PR
+  body changes. Closing issue on merge alone cannot serialize two PRs
   that both passed while it was open. These are unresolved limitations, not
   guarantees of the private iteration.
-- A GitHub Actions check source identifies the Actions App, not a particular
-  trusted workflow. A PR-controlled workflow can produce a check with the
-  same name. Control-plane path classification alone must not be presented
-  as proof of the check's provenance. The public gate requires independent
-  verification of the tested workflow and check issuer. CI also fails if any
-  workflow declares `pull_request_target`, preventing a regression to the
+- GitHub Actions check source identifies Actions App, not particular
+  trusted workflow. PR-controlled workflow can produce check with same
+  name. Control-plane path classification alone must not be presented
+  as proof of check's provenance. Public gate requires independent
+  verification of tested workflow and check issuer. CI also fails if any
+  workflow declares `pull_request_target`, preventing regression to
   public-repository startup failure.
 - Use a separate narrowly scoped GitHub App for merging, with no ruleset bypass.
   Register it only from an owner-controlled computer; the registration helper

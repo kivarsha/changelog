@@ -23,9 +23,8 @@ workflow that declares `pull_request_target`; GitHub's default public-repo
 policy blocks that event at startup.
 
 ## Consequences
-The owner accepts the residual risk that an agent could weaken an in-repo
-guard for future PRs. These compensating controls are intended for iteration
-2 and are not yet enforced. Iteration 1 relies on strict CI and is an accepted,
-time-boxed gap. The trigger migration avoids the public-repository
-`pull_request_target` startup failure; artifact and API data remain untrusted,
-and privileged jobs must not execute either.
+Owner accepts residual risk: agent could weaken in-repo guard for future
+PRs. Compensating controls intended for iteration 2, not yet enforced.
+Iteration 1 relies on strict CI; accepted, time-boxed gap. Trigger migration
+avoids public-repository `pull_request_target` startup failure; artifact and
+API data remain untrusted, privileged jobs must not execute either.

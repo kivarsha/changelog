@@ -1,6 +1,6 @@
-Changelog is a native iPhone app with a dependency-free domain core.
-The planned backend is shared storage with a local journal and snapshot.
-The public factory starts with a CI-gated walking skeleton.
+Changelog = native iPhone app, dependency-free domain core.
+Planned backend: shared storage, local journal + snapshot.
+Public factory starts with CI-gated walking skeleton.
 
 CodeQL's default setup remains active. A separate Swift shadow workflow
 uses Xcode 26 and a manual app build with uploads disabled; verify extraction
@@ -18,8 +18,8 @@ flowchart LR
     Journal -. future .-> Cloud[Firebase Auth and Firestore]
 ```
 
-The app and Core exist as a skeleton; storage, sync and extensions are future
-work. The cloud boundary is replaceable so another client remains possible.
+App + Core exist as skeleton; storage, sync, extensions = future work. Cloud
+boundary replaceable → another client stays possible.
 
 ## Factory
 
@@ -33,9 +33,8 @@ flowchart LR
     Merge --> Release[Batched TestFlight]
 ```
 
-This is the intended process, not a claim that the entire loop works. The
-first iteration uses synthetic inputs and has strict CI checks but no
-enforced scope or privacy checks.
+Intended process, not claim whole loop works. First iteration: synthetic
+inputs, strict CI checks, no enforced scope or privacy checks.
 
 ## Invariants
 
@@ -48,54 +47,50 @@ enforced scope or privacy checks.
 ## How the factory works
 
 Each idea gets one architecture/simplicity, design/accessibility,
-security/privacy and test checklist review. The owner approves plans or
-decides consequential options, not routine PRs. One-way doors need a
-cross-family council when verified tooling supports it.
+security/privacy and test checklist review. Owner approves plans or decides
+consequential options, not routine PRs. One-way doors need cross-family
+council when verified tooling supports it.
 
-The walking skeleton aims to plan, implement, test, merge and produce
-an unsigned simulator build. Native auto-merge uses the workflow token and the
-strict CI ruleset. A live synthetic routine idea and a synthetic decision idea
-each received a planner comment; the latter also received the brief. The
-inference token was excluded from the gh-aw agent container. Assignment remains
-disabled while its token is a canary, so the complete idea-to-merged-build loop
-and phone-push delivery are not yet verified.
-The simulator artifact is not a signed device build or a TestFlight release.
-Merges made with the workflow token may not trigger a push workflow, so a
-six-hour sweep builds the latest unbuilt `main` revision. Intermediate merges
-can be batched into that artifact.
+Walking skeleton aims: plan, implement, test, merge, produce unsigned
+simulator build. Native auto-merge uses workflow token + strict CI ruleset.
+Live synthetic routine idea and synthetic decision idea each got planner
+comment; latter also got brief. Inference token excluded from gh-aw agent
+container. Assignment stays disabled while its token is a canary → full
+idea-to-merged-build loop and phone-push delivery not yet verified.
+Simulator artifact is not signed device build or TestFlight release.
+Merges made with workflow token may not trigger push workflow, so six-hour
+sweep builds latest unbuilt `main` revision. Intermediate merges can batch
+into that artifact.
 
-The later public factory requires trusted scope/privacy gates and an independent
-cross-family review for control-plane changes. These controls are not yet
-implemented or verified. Signing and TestFlight follow public hardening.
+Later public factory requires trusted scope/privacy gates and independent
+cross-family review for control-plane changes. Not yet implemented or
+verified. Signing and TestFlight follow public hardening.
 
-Dependabot groups action and Swift patch/minor updates, waits seven days for
-cooldown, and limits each ecosystem to three open update PRs. Generated gh-aw
-lock files are excluded; their pins change only through a pinned gh-aw
-recompile. Patch/minor Dependabot PRs become auto-merge eligible after triage
-and all required checks. Other majors stay blocked until Copilot is assigned
-and reports its release-note review; Firebase SDK majors require an owner
-decision. Assignment remains disabled until its environment PAT passes the
-separate isolation check.
+Dependabot groups action and Swift patch/minor updates, waits seven days
+cooldown, limits each ecosystem to three open update PRs. Generated gh-aw
+lock files excluded; their pins change only via pinned gh-aw recompile.
+Patch/minor Dependabot PRs become auto-merge eligible after triage and all
+required checks. Other majors stay blocked until Copilot assigned and reports
+release-note review; Firebase SDK majors need owner decision. Assignment stays
+disabled until its environment PAT passes separate isolation check.
 
-Consequential decisions are intended to reach the owner in a brief on the idea
-issue, assigned and mentioning `@kivarsha`. The owner replies `/decide A`,
-`/decide B`, `/decide C` or `/approve`. One unanswered reminder follows after
-48 hours; one-way doors never proceed on silence. Parked briefs lead the weekly
-digest. Guardrail changes, halts, generic privacy hits and repeated unrepairable
-CI failures also mention the owner; routine work stays silent. These
-escalation paths remain partially implemented. A synthetic brief was posted;
-the phone-push delivery awaits owner confirmation.
-The reminder exists in the candidate workflow; processing owner replies,
-the weekly digest and the other escalation triggers are not yet verified.
-Conflicting valid owner replies block assignment; remove the superseded reply
-before retrying. The single reminder also explains how to resolve conflicts;
-there is no second notification if a conflict appears later. If plan
-verification fails, the workflow removes its own unverified plan comment. An
-allowlisted author can add a label to retry planning, but a prior decision
-brief blocks replanning to prevent an old reply authorizing a new plan. In
-that case, use a new issue. This recovery still needs an end-to-end test.
+Consequential decisions intended to reach owner in brief on idea issue,
+assigned and mentioning `@kivarsha`. Owner replies `/decide A`, `/decide B`,
+`/decide C` or `/approve`. One unanswered reminder after 48 hours; one-way
+doors never proceed on silence. Parked briefs lead weekly digest. Guardrail
+changes, halts, generic privacy hits, repeated unrepairable CI failures also
+mention owner; routine work silent. Escalation paths partially implemented.
+Synthetic brief posted; phone-push delivery awaits owner confirmation.
+Reminder exists in candidate workflow; owner-reply processing, weekly digest,
+other escalation triggers not yet verified.
+Conflicting valid owner replies block assignment; remove superseded reply
+before retry. Single reminder also explains conflict resolution; no second
+notification if conflict appears later. If plan verification fails, workflow
+removes its own unverified plan comment. Allowlisted author can add label to
+retry planning, but prior decision brief blocks replanning, so old reply
+cannot authorize new plan. Then use new issue. Recovery still needs
+end-to-end test.
 
-Actions has a planned $50 monthly cap; AI and other usage need separate
-limits. Escalate unresolved decisions, failed security gates, suspected
-exposure and billing uncertainty to the owner. Never assume an alert is a
-spending stop.
+Actions has planned $50 monthly cap; AI and other usage need separate limits.
+Escalate unresolved decisions, failed security gates, suspected exposure,
+billing uncertainty to owner. Never assume alert is spending stop.

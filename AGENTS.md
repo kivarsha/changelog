@@ -17,18 +17,18 @@
 - `xcodegen generate`
 - `xcodebuild -project Changelog.xcodeproj -scheme Changelog -sdk iphonesimulator CODE_SIGNING_ALLOWED=NO build`
 
-Set the `IOS_RUNNER` repository variable to `macos-26` if `xcode-27` is
-unavailable; changing the runner requires an explicit retry.
+Set `IOS_RUNNER` repository variable to `macos-26` if `xcode-27`
+unavailable; runner change requires explicit retry.
 
 ## Definition of done
 
-Everything here is public; never include personal details.
-Use synthetic data only. Keep Core independent of UI and backend frameworks.
-Test relevant behavior, run applicable checks, and update product,
-architecture and decision documents when affected. Do not claim unrun checks
-passed. Do not publish personal information, secrets or private fixtures.
+Everything here public; never include personal details.
+Synthetic data only. Keep Core independent of UI and backend frameworks.
+Test relevant behavior, run applicable checks, update product, architecture,
+decision docs when affected. Never claim unrun checks passed. Never publish
+personal information, secrets or private fixtures.
 
-Accepted ADRs are binding. If a change conflicts with one, stop and file an
-issue labeled `needs:decision`. If code and documentation disagree, code wins
-for current behavior; flag the discrepancy and correct the documentation.
-Record consequential decisions using the existing minimal ADR format.
+Accepted ADRs binding. Change conflicts with one → stop, file issue labeled
+`needs:decision`. Code and docs disagree → code wins for current behavior;
+flag discrepancy, correct docs. Record consequential decisions in existing
+minimal ADR format.

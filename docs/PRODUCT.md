@@ -2,12 +2,12 @@
 
 ## Goals and principles
 
-Make routine care fast to record and easy to understand across two caregivers.
-One glance should answer last feed, side or amount, and an estimated next
-feed. Minimize time from locked device to a verified save. Log now and fix
-later; timers are stored events. Design for one hand, darkness and quiet.
-Never say an item is logged until saved. Label estimates as estimates, never
-alarms. No ads or third-party SDKs beyond the selected backend dependencies.
+Routine care fast to record, easy to understand across two caregivers. One
+glance should answer last feed, side or amount, estimated next feed. Minimize time
+from locked device to verified save. Log now, fix later; timers are stored
+events. Design for one hand, darkness, quiet. Never say item logged until
+saved. Label estimates as estimates, never alarms. No ads or third-party SDKs
+beyond selected backend dependencies.
 
 ## MVP checklist
 
@@ -24,5 +24,5 @@ alarms. No ads or third-party SDKs beyond the selected backend dependencies.
 
 ## Non-goals
 
-Sleep tracking is out of scope. Estimates are not medical advice or alarms.
+Sleep tracking out of scope. Estimates not medical advice or alarms.
 No advertising or unrelated third-party analytics SDKs.
