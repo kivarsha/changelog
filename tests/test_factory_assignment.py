@@ -26,7 +26,8 @@ class AssignmentWorkflowTests(unittest.TestCase):
         cls.script = json.loads(source.stdout)
 
     def run_assignment(self, issue, comments, edited_at=None, missing_assignment=False,
-                       sweep_failure=False, sweep_read_failure=False, expected_model="gpt-6.2-sol"):
+                       sweep_failure=False, sweep_read_failure=False, expected_model="gpt-6.2-sol",
+                       missing_model=False):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "issue.json").write_text(json.dumps(issue))
@@ -53,13 +54,14 @@ class AssignmentWorkflowTests(unittest.TestCase):
                 "GH_REPO": "kivarsha/changelog",
                 "EVENT_NAME": "workflow_run" if sweep_failure or sweep_read_failure else "issue_comment",
                 "ISSUE_NUMBER": "7", "ALLOWED_AUTHORS": '["kivarsha"]',
-                "IMPLEMENTER_MODEL": "gpt-6.2-sol", "SENSITIVE_MODEL": "gpt-6.2-astra",
+                "IMPLEMENTER_MODEL": "" if missing_model else "gpt-6.2-sol",
+                "SENSITIVE_MODEL": "gpt-6.2-astra",
                 "READ_FAILURE": "1" if sweep_read_failure else "0",
                 "ASSIGNMENT_RESPONSE": json.dumps({"assignees": [] if missing_assignment or sweep_failure else [
                     {"id": 198982749, "login": "copilot-swe-agent[bot]"}]}),
             }
             result = subprocess.run(["bash", "-c", self.script], env=env, capture_output=True, text=True)
-            if missing_assignment or sweep_failure or sweep_read_failure:
+            if missing_assignment or sweep_failure or sweep_read_failure or missing_model:
                 self.assertNotEqual(result.returncode, 0)
             else:
                 self.assertEqual(result.returncode, 0, result.stderr)
@@ -95,6 +97,7 @@ class AssignmentWorkflowTests(unittest.TestCase):
     def test_routine_plan_and_changed_issue(self):
         issue, comments = self.fixture()
         self.assertTrue(self.run_assignment(issue, comments))
+        self.assertFalse(self.run_assignment(issue, comments, missing_model=True))
         self.assertFalse(self.run_assignment(issue | {"body": FORM + "changed"}, comments))
         self.assertFalse(self.run_assignment(issue | {"title": "Different idea"}, comments))
         self.run_assignment(issue, comments, missing_assignment=True)

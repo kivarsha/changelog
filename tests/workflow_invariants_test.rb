@@ -143,4 +143,17 @@ class WorkflowInvariantsTest < Minitest::Test
     assert_raises(ArgumentError) { FactoryModels.validate_agent(config, "---\nname: test\n---\n") }
     assert_raises(ArgumentError) { FactoryModels.validate_agent(config, "---\nmodel: claude-haiku-5.5\n---\n") }
   end
+
+  def test_compiled_planner_and_detector_use_policy_without_fallback
+    root = File.expand_path("..", __dir__)
+    config = FactoryModels.load(File.join(root, ".github/factory/models.yml"))
+    lock = YAML.safe_load_file(File.join(root, ".github/workflows/factory-planner.lock.yml"))
+    { "agent" => "planner", "detection" => "threat_detection" }.each do |job, role|
+      environments = lock.fetch("jobs").fetch(job).fetch("steps").filter_map { |step| step["env"] }
+      model_envs = environments.select { |env| env.key?("COPILOT_MODEL") }
+      assert_equal 1, model_envs.length
+      assert_equal FactoryModels.for_role(config, role, "gh_aw"), model_envs.first.fetch("COPILOT_MODEL")
+      refute model_envs.first.key?("GH_AW_MODEL_FALLBACK")
+    end
+  end
 end

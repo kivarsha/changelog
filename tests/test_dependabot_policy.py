@@ -1,6 +1,8 @@
 import json
+import os
 from pathlib import Path
 import subprocess
+import tempfile
 import unittest
 
 from scripts.factory.dependabot_policy import classify
@@ -59,6 +61,38 @@ class DependabotPolicyTests(unittest.TestCase):
         self.assertFalse(any("checkout" in step.get("uses", "") for step in job["steps"]))
         self.assertEqual(len(job["steps"]), 1)
         self.assertIn("pr_number", job["strategy"]["matrix"])
+
+    def test_dependabot_assignment_uses_policy_model_and_rejects_missing_model(self):
+        source = subprocess.run(
+            ["ruby", "-ryaml", "-rjson", "-e",
+             'puts JSON.generate(YAML.safe_load(File.read(ARGV[0]))["jobs"]["assign_major"]["steps"][0]["run"])',
+             str(ROOT / ".github/workflows/factory-dependabot.yml")],
+            check=True, stdout=subprocess.PIPE, text=True,
+        )
+        script = json.loads(source.stdout)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            mock = root / "gh"
+            mock.write_text(
+                "#!/bin/sh\n"
+                "case \"$*\" in\n"
+                "  *--input*) cat > \"$RUNNER_TEMP/payload.json\"; "
+                "printf '%s\\n' '{\"assignees\":[{\"id\":198982749}]}' ;;\n"
+                "  *) printf '%s\\n' '{\"state\":\"open\",\"user\":{\"id\":49699333},"
+                "\"labels\":[{\"name\":\"factory:major-pending\"}],\"assignees\":[]}' ;;\n"
+                "esac\n"
+            )
+            mock.chmod(0o755)
+            env = os.environ | {"PATH": f"{root}:{os.environ['PATH']}", "RUNNER_TEMP": str(root),
+                                "GH_REPO": "kivarsha/changelog", "PR_NUMBER": "8", "MODEL": ""}
+            missing = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True)
+            self.assertNotEqual(missing.returncode, 0)
+            self.assertFalse((root / "payload.json").exists())
+            result = subprocess.run(["bash", "-c", script], env=env | {"MODEL": "gpt-6.2-sol"},
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            payload = json.loads((root / "payload.json").read_text())
+            self.assertEqual(payload["agent_assignment"]["model"], "gpt-6.2-sol")
 
     def test_dependabot_triage_uses_trusted_events_and_live_api_state(self):
         source = (ROOT / ".github/workflows/factory-dependabot.yml").read_text()
