@@ -13,6 +13,7 @@ import sys
 import time
 import urllib.parse
 import urllib.request
+import warnings
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 
@@ -182,10 +183,12 @@ def main(args=None):
         if not sys.stdin.isatty():
             raise ValueError("A private interactive terminal is required.")
         encoded = base64.b64encode(form().encode()).decode("ascii")
-        print("Share this one-time form URL only with the owner:")
+        print("Share this one-time form URL only with the owner; paste it into the browser address bar:")
         print(f"data:text/html;base64,{encoded}", flush=True)
         print("After registration, securely paste the full return URL below; never send it in chat.")
-        returned_url = getpass.getpass("Return URL (hidden): ")
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", getpass.GetPassWarning)
+            returned_url = getpass.getpass("Return URL (hidden): ")
         app = exchange(callback_code(returned_url))
         store_app(app)
         print(f"Install the private App only on {REPO}: https://github.com/apps/{app['slug']}/installations/new")
@@ -207,6 +210,6 @@ def main(args=None):
 if __name__ == "__main__":
     try:
         main()
-    except (ValueError, OSError, subprocess.SubprocessError, json.JSONDecodeError):
+    except (ValueError, OSError, subprocess.SubprocessError, getpass.GetPassWarning):
         print("App setup failed. No credential was printed; check the prerequisites before retrying.", file=sys.stderr)
         sys.exit(1)

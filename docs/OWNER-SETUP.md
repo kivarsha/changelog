@@ -29,7 +29,8 @@ privacy gate is complete.
    `python3 scripts/repo-settings/register_merge_app.py --headless` on a
    trusted computer with Python and the GitHub CLI signed in using owner
    credentials. Share its one-time form URL privately with the owner, who can
-   open it on a phone and follow GitHub's registration screen. Transfer the
+   paste it into the phone browser's address bar and follow GitHub's
+   registration screen. Transfer the
    returned URL through a secure channel, never chat or logs, and paste it at
    the hidden terminal prompt. Install the App only on this repository. The
    helper sends the key directly to the `factory` environment without
