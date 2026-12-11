@@ -6,10 +6,11 @@ struct ChangelogApp: App {
     WindowGroup {
       Text("Hello, Changelog")
         .safeAreaInset(edge: .bottom) {
-          if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString")
-            as? String,
-            let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
-          {
+          let version =
+            Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString")
+            as? String
+          let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
+          if let version, let build {
             Text("Version \(version) (\(build))")
               .font(.footnote)
               .foregroundStyle(.secondary)
