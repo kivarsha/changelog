@@ -2,6 +2,10 @@ name: Copilot Setup Steps
 on:
   workflow_dispatch:
   push:
+    branches: [main]
+    paths: [.github/workflows/copilot-setup-steps.yml, scripts/install-ci-tools.sh]
+  pull_request:
+    paths: [.github/workflows/copilot-setup-steps.yml, scripts/install-ci-tools.sh]
 
 permissions: {}
 

@@ -28,5 +28,9 @@ fetch https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.
   551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb gitleaks.tar.gz
 tar -xzf "$work/gitleaks.tar.gz" -C "$destination" gitleaks
 
+fetch https://github.com/github/gh-aw/releases/download/v1.4.8/linux-amd64 \
+  706ecc3eb412d19e0fa4059c87bf8e18c945e61d1e599792697e76886a567826 gh-aw
+chmod 755 "$destination/gh-aw"
+
 rm -f "$work/swiftlint.zip" "$work/actionlint.tar.gz" \
   "$work/zizmor.tar.gz" "$work/gitleaks.tar.gz"
