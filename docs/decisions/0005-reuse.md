@@ -15,4 +15,4 @@ Skip Spec Kit/BMAD ceremony, the awesome-copilot security pack, Periphery,
 macOS-only MCP servers and unlicensed skill packs.
 
 ## Consequences
-Tool selection does not imply installation or that a tool has been verified.
+Tool selection does not imply installation or verification.

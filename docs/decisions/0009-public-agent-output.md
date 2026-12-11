@@ -3,7 +3,7 @@
 Status: Accepted
 
 ## Context
-Public agent branches can expose content before a privacy guard runs.
+Public agent branches can expose content before privacy guard runs.
 
 ## Decision
 Allow direct public agent pushes with bounded residual disclosure risk.
@@ -15,15 +15,15 @@ to trusted jobs that never execute PR code. Screen owner-authored inputs
 privately before publication and scan public outputs as defense in depth.
 
 ## Alternatives
-An isolated private staging and publication mechanism is rejected for now.
-Revisit it if agents ever need private inputs.
+Isolated private staging and publication rejected for now. Revisit if agents
+ever need private inputs.
 
 ## Consequences
-Post-publication scanning cannot prevent prior exposure or guarantee the
-absence of personal information. Auto-merge still requires trusted check
-provenance, atomic base validation and control-plane protection.
-Before enabling public pushes, verify the agent runtime, setup steps,
-connectors, hosts and checkout credentials cannot access private inputs or
-privileged credentials. Verify push capability is narrowly scoped to
-factory-owned branches without bypassing branch protection. Untrusted branch
-pushes must not trigger privileged workflows or release jobs.
+Post-publication scanning cannot prevent prior exposure or guarantee absence
+of personal information. Auto-merge still requires trusted check provenance,
+atomic base validation, control-plane protection.
+Before enabling public pushes, verify agent runtime, setup steps, connectors,
+hosts and checkout credentials cannot access private inputs or privileged
+credentials. Verify push capability narrowly scoped to factory-owned branches
+without bypassing branch protection. Untrusted branch pushes must not trigger
+privileged workflows or release jobs.
