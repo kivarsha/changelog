@@ -110,4 +110,7 @@ class AssignmentIsolationTests(unittest.TestCase):
 
     def test_live_planner_does_not_reference_assignment_secret(self):
         for name in ("factory-planner.md", "factory-planner.lock.yml"):
-            self.assertNotIn("GH_AW_AGENT_TOKEN", (WORKFLOWS / name).read_text())
+            text = (WORKFLOWS / name).read_text()
+            self.assertNotRegex(text, re.compile("GH_AW_AGENT_TOKEN", re.IGNORECASE))
+            for expression in expressions(text):
+                self.assertTrue(static_secret_access(expression), (name, expression))
