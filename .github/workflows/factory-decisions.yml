@@ -6,6 +6,10 @@ on:
 
 permissions: {}
 
+concurrency:
+  group: factory-decision-reminders
+  cancel-in-progress: false
+
 jobs:
   remind:
     if: github.ref == 'refs/heads/main'

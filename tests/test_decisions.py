@@ -1,5 +1,7 @@
 import json
 import os
+from pathlib import Path
+import subprocess
 import sys
 import unittest
 from datetime import datetime, timezone
@@ -11,6 +13,17 @@ from tests.test_planner import example
 
 
 class DecisionTests(unittest.TestCase):
+    def test_reminder_triggers_share_a_concurrency_group(self):
+        workflow = Path(__file__).resolve().parents[1] / ".github/workflows/factory-decisions.yml"
+        result = subprocess.run(
+            ["ruby", "-ryaml", "-rjson", "-e",
+             'puts JSON.generate(YAML.safe_load(File.read(ARGV[0]))["concurrency"])', str(workflow)],
+            check=True, stdout=subprocess.PIPE, text=True,
+        )
+        concurrency = json.loads(result.stdout)
+        self.assertTrue(concurrency["group"])
+        self.assertIs(concurrency["cancel-in-progress"], False)
+
     def setUp(self):
         data = example()
         data.update(decision_needed=True, question="Which option?", options=["One", "Two"], recommendation="One")
