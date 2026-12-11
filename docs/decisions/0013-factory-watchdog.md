@@ -8,7 +8,9 @@ Branches, pull requests and planned ideas can stall between factory jobs.
 ## Decision
 Run a main-only watchdog every 30 minutes and on dispatch. Use the Actions
 token; never read environment secrets or check out PR code. Report stale
-branches and red or draft PRs in one rolling issue. Ping the owner at most
+branches and red or draft PRs in one rolling issue. A branch is reported
+after 30 minutes observed at the same head; commit dates do not prove branch
+age. Ping the owner at most
 once per rolling day when a reported stall persists for two hours. Dispatch
 the existing merger, assignment and decision-reminder controllers; they retain
 their own gates. Emit structured metric events for actions.

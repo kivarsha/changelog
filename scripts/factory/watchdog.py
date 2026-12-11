@@ -115,7 +115,7 @@ def unchanged(repo, pull):
             current["updated_at"] == pull["updated_at"])
 
 
-def process_branches(repo, now):
+def process_branches(repo):
     found = {}
     pulls = api(f"repos/{repo}/pulls?state=all&per_page=100", paginate=True)
     existing = {pull["head"]["ref"] for pull in pulls if pull["head"]["repo"] and
@@ -126,9 +126,6 @@ def process_branches(repo, now):
         if not safe_branch(name) or name in existing:
             continue
         encoded = quote(name, safe="")
-        commit = api(f"repos/{repo}/commits/{sha}")
-        if age(now, commit["commit"]["committer"]["date"]) < timedelta(minutes=30):
-            continue
         comparison = api(f"repos/{repo}/compare/main...{encoded}")
         if comparison["ahead_by"] < 1:
             continue
@@ -195,7 +192,11 @@ def process_report(repo, found, now):
         old = previous.get(key, {})
         since = old.get("since") if old.get("fingerprint") == item["fingerprint"] else None
         state[key] = {"fingerprint": item["fingerprint"], "since": since or now.isoformat()}
-    lines = [found[key]["text"] for key in sorted(found)] or ["No stalled work."]
+    visible = {
+        key for key, entry in state.items()
+        if not key.startswith("branch:") or age(now, entry["since"]) >= timedelta(minutes=30)
+    }
+    lines = [found[key]["text"] for key in sorted(visible)] or ["No stalled work."]
     body = (REPORT_MARKER + "\n" + STATE_MARKER + json.dumps(state, sort_keys=True) +
             " -->\n\n" + "\n".join(lines))
     if not report:
@@ -216,7 +217,8 @@ def process_report(repo, found, now):
         if report["body"] != body:
             run("api", "--method", "PATCH", f"repos/{repo}/issues/{number}", "-f", f"body={body}")
             metric("report_updated", number)
-    if any(age(now, entry["since"]) >= timedelta(hours=2) for entry in state.values()):
+    if any(age(now, state[key]["since"]) >= timedelta(hours=2, minutes=30 if key.startswith("branch:") else 0)
+           for key in visible):
         since = quote((now - timedelta(days=1)).isoformat(), safe="")
         comments = api(f"repos/{repo}/issues/comments?since={since}&per_page=100", paginate=True)
         if not owner_ping_recent(comments, now):
@@ -287,7 +289,7 @@ def main():
     failures = []
     found = {}
     for name, operation, args in (
-        ("branches", process_branches, (repo, now)),
+        ("branches", process_branches, (repo,)),
         ("pull requests", process_pulls, (repo, set(allowed), now)),
         ("issues", process_issues, (repo, now, os.environ.get("FACTORY_ASSIGN_ENABLED") == "true")),
     ):

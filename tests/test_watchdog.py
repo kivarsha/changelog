@@ -71,16 +71,15 @@ class WatchdogTests(unittest.TestCase):
         closed = pull(state="closed", head={"sha": SHA, "ref": "old", "repo": {"full_name": repo}})
         with patch.object(watchdog, "api", side_effect=[[closed], [branch]]), \
              patch.object(watchdog, "run") as run:
-            watchdog.process_branches(repo, NOW)
+            watchdog.process_branches(repo)
             run.assert_not_called()
 
     def test_old_ahead_branch_is_reported_without_creating_a_pr(self):
         repo = "kivarsha/changelog"
         branch = {"name": "work", "commit": {"sha": SHA}}
-        commit = {"commit": {"committer": {"date": ago(1)}}}
-        with patch.object(watchdog, "api", side_effect=[[], [branch], commit, {"ahead_by": 1}, branch]), \
+        with patch.object(watchdog, "api", side_effect=[[], [branch], {"ahead_by": 1}, branch]), \
              patch.object(watchdog, "run") as run:
-            found = watchdog.process_branches(repo, NOW)
+            found = watchdog.process_branches(repo)
             self.assertEqual(found["branch:work"]["fingerprint"], SHA)
             run.assert_not_called()
 
@@ -130,9 +129,27 @@ class WatchdogTests(unittest.TestCase):
              patch.object(watchdog, "metric") as metric:
             watchdog.process_report(repo, found, NOW)
             self.assertIn("labels[]=factory:stalled", run.call_args.args)
-            self.assertIn("- Branch: `work`", run.call_args.args[-3])
+            self.assertIn("No stalled work.", run.call_args.args[-3])
             write.assert_not_called()
             metric.assert_called_once_with("report_created", 42)
+
+    def test_branch_requires_30_minutes_observed_without_progress(self):
+        repo = "kivarsha/changelog"
+        found = {"branch:work": {"fingerprint": SHA, "text": "- Branch: `work`"}}
+        state = {"branch:work": {"fingerprint": SHA, "since": (NOW - timedelta(minutes=31)).isoformat()}}
+        body = (watchdog.REPORT_MARKER + "\n" + watchdog.STATE_MARKER +
+                json.dumps(state, sort_keys=True) + " -->\n\nNo stalled work.")
+        report = {"number": 42, "user": {"id": watchdog.BOT_ID}, "body": body,
+                  "labels": [{"name": "factory:stalled"}]}
+        with patch.object(watchdog, "api", return_value=[report]), \
+             patch.object(watchdog, "run") as run, patch.object(watchdog, "metric"):
+            watchdog.process_report(repo, found, NOW)
+            self.assertIn("- Branch: `work`", run.call_args.args[-1])
+        found["branch:work"]["fingerprint"] = "b" * 40
+        with patch.object(watchdog, "api", return_value=[report]), \
+             patch.object(watchdog, "run") as run, patch.object(watchdog, "metric"):
+            watchdog.process_report(repo, found, NOW)
+            self.assertIn("No stalled work.", run.call_args.args[-1])
 
     def test_report_waits_two_hours_and_limits_owner_ping(self):
         repo = "kivarsha/changelog"
