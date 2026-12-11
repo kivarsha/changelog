@@ -25,4 +25,4 @@ jobs:
           bash scripts/install-ci-tools.sh "$RUNNER_TEMP/ci-tools"
           echo "$RUNNER_TEMP/ci-tools" >> "$GITHUB_PATH"
           runtime_lib="$(swiftc -print-target-info | jq -r '.paths.runtimeLibraryPaths[0]')"
-          echo "LINUX_SOURCEKIT_LIB_PATH=$runtime_lib/../../libsourcekitdInProc.so" >> "$GITHUB_ENV"
+          echo "LINUX_SOURCEKIT_LIB_PATH=$runtime_lib/../.." >> "$GITHUB_ENV"

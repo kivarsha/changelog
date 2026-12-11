@@ -69,10 +69,11 @@ jobs:
           swift build --package-path Packages/Core
           swift test --package-path Packages/Core --enable-code-coverage
           python3 -m unittest discover -s tests -v
+          ruby tests/workflow_invariants_test.rb
       - name: Format and lint
         run: |
           runtime_lib="$(swiftc -print-target-info | jq -r '.paths.runtimeLibraryPaths[0]')"
-          echo "LINUX_SOURCEKIT_LIB_PATH=$runtime_lib/../../libsourcekitdInProc.so" >> "$GITHUB_ENV"
+          echo "LINUX_SOURCEKIT_LIB_PATH=$runtime_lib/../.." >> "$GITHUB_ENV"
           swift format lint --strict --recursive App Packages/Core/Sources Packages/Core/Tests
       - name: Check Core boundary and lint
         run: |
@@ -87,6 +88,7 @@ jobs:
             fi
             if ! grep -q 'core_framework_boundary' "$RUNNER_TEMP/boundary-check.log"; then
               echo "Core boundary rule did not report its expected violation" >&2
+              cat "$RUNNER_TEMP/boundary-check.log"
               exit 1
             fi
           done

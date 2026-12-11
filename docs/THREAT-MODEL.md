@@ -50,6 +50,11 @@ automation credential has a larger blast radius and must be revocable.
   Other sensitive changes use an approved brief, narrow globs, invariant
   checks and an advisory cross-family review. Firestore rules require
   emulator tests; signing changes require a build check.
+- Workflow syntax checks must run from trusted base code against the complete
+  head tree, not execute PR code. A caller may mark an environment trusted
+  only after checking its effective `main` restriction through GitHub. Static
+  checks cannot prove arbitrary shell commands or control-plane behavior safe;
+  they do not replace the required owner-tap and trusted check issuer.
 - Evaluate the complete base-to-head change, not a paginated or truncated
   subset. Check both ends of a rename. Architecture boundary changes also
   require an architecture or ADR update. Policy and allowlists come from a
@@ -91,7 +96,8 @@ Enable the available secret scanning, push protection, CodeQL, Dependabot alerts
 and private vulnerability reporting after the public flip; verify actual
 availability and configuration. Disable Wiki and Discussions, restrict
 interactions and apply main-branch rules with no bypass. Keep Copilot workflow
-approval enabled until PR jobs are demonstrably secretless.
+approval enabled until PR jobs are demonstrably secretless. Before an owner
+re-runs an automation-triggered workflow, review the associated diff.
 
 On a suspected leak or compromise, halt automation, revoke credentials, preserve
 minimal non-sensitive evidence, notify the owner privately and follow
