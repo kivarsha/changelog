@@ -50,7 +50,11 @@ cross-family council when verified tooling supports it.
 
 The walking skeleton aims to plan, implement, test, merge and produce
 an unsigned simulator build. Native auto-merge uses the workflow token and the
-strict CI ruleset; the planner and end-to-end loop are not yet verified.
+strict CI ruleset. A live synthetic routine idea and a synthetic decision idea
+each received a planner comment; the latter also received the brief. The
+inference token was excluded from the gh-aw agent container. Assignment remains
+disabled while its token is a canary, so the complete idea-to-merged-build loop
+and phone-push delivery are not yet verified.
 The simulator artifact is not a signed device build or a TestFlight release.
 Merges made with the workflow token may not trigger a push workflow, so a
 six-hour sweep builds the latest unbuilt `main` revision. Intermediate merges
@@ -60,14 +64,23 @@ The later public factory requires trusted scope/privacy gates and an independent
 cross-family review for control-plane changes. These controls are not yet
 implemented or verified. Signing and TestFlight follow public hardening.
 
+Dependabot groups action and Swift patch/minor updates, waits seven days for
+cooldown, and limits each ecosystem to three open update PRs. Generated gh-aw
+lock files are excluded; their pins change only through a pinned gh-aw
+recompile. Patch/minor Dependabot PRs become auto-merge eligible after triage
+and all required checks. Other majors stay blocked until Copilot is assigned
+and reports its release-note review; Firebase SDK majors require an owner
+decision. Assignment remains disabled until its environment PAT passes the
+separate isolation check.
+
 Consequential decisions are intended to reach the owner in a brief on the idea
 issue, assigned and mentioning `@kivarsha`. The owner replies `/decide A`,
 `/decide B`, `/decide C` or `/approve`. One unanswered reminder follows after
 48 hours; one-way doors never proceed on silence. Parked briefs lead the weekly
 digest. Guardrail changes, halts, generic privacy hits and repeated unrepairable
 CI failures also mention the owner; routine work stays silent. These
-notification and reminder paths still need implementation and a phone-push
-test.
+escalation paths remain partially implemented. A synthetic brief was posted;
+the phone-push delivery awaits owner confirmation.
 The reminder exists in the candidate workflow; processing owner replies,
 the weekly digest and the other escalation triggers are not yet verified.
 Conflicting valid owner replies block assignment; remove the superseded reply

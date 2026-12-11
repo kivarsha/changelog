@@ -26,6 +26,19 @@ zero repository-level secrets, place any future secrets only in environments
 restricted to `main`, and keep the default `GITHUB_TOKEN` read-only. Verify
 the effective settings rather than treating this record as live evidence.
 
+On 2026-12-11, the hosted synthetic canary passed on `main` (run 48771453490);
+the same workflow on a temporary non-main ref was rejected by the `factory`
+environment before any job step (run 48771474976). The bounded probe found no
+canary in the agent environment or selected mounted paths, and its controlled
+synthetic POST to a local sink was blocked. The probe did not inspect every
+host path or prove general isolation. Two live planner runs (48778947879 and
+48779039032) successfully posted a routine plan and a decision brief. The
+generated AWF invocation excludes `COPILOT_GITHUB_TOKEN` from the agent
+container; scan results found no canary or recognizable PAT pattern in those
+runs' logs or artifacts. `GH_AW_AGENT_TOKEN` remained a canary and was not
+passed to the planner; its assignment job is still disabled. Owner confirmation
+of the decision brief's phone notification is pending.
+
 The owner reports that `factory-main` now requires a PR, strict `ci-core`
 and `ci-ios` checks from GitHub Actions, and no bypass. Until the walking
 loop is proven, the owner accepts the absence of enforced plan-scope and

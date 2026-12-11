@@ -2,19 +2,31 @@ version: 2
 updates:
   - package-ecosystem: github-actions
     directory: /
+    open-pull-requests-limit: 3
     schedule:
       interval: weekly
+    exclude-paths:
+      - "**/*.lock.yml"
     cooldown:
       default-days: 7
     groups:
-      github-actions:
+      github-actions-patch-minor:
         patterns: ["*"]
+        update-types: ["minor", "patch"]
+      github-actions-major:
+        patterns: ["*"]
+        update-types: ["major"]
   - package-ecosystem: swift
     directory: /Packages/Core
+    open-pull-requests-limit: 3
     schedule:
       interval: weekly
     cooldown:
       default-days: 7
     groups:
-      swift:
+      swift-patch-minor:
         patterns: ["*"]
+        update-types: ["minor", "patch"]
+      swift-major:
+        patterns: ["*"]
+        update-types: ["major"]
