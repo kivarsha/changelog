@@ -1,9 +1,12 @@
 name: Triage Dependabot updates
 on:
-  pull_request_target: # zizmor: ignore[dangerous-triggers]
-    types: [opened, reopened, ready_for_review, synchronize]
+  workflow_run: # zizmor: ignore[dangerous-triggers]
+    workflows: [CI]
+    types: [completed]
   issue_comment: # zizmor: ignore[dangerous-triggers]
     types: [created]
+  schedule:
+    - cron: "*/15 * * * *"
 
 permissions: {}
 
@@ -11,159 +14,206 @@ jobs:
   triage:
     if: >-
       github.ref == 'refs/heads/main' &&
-      ((github.event_name == 'pull_request_target' &&
-        github.event.pull_request.user.id == 49699333) ||
-       (github.event_name == 'issue_comment' &&
-        github.event.issue.pull_request != null &&
+      (github.event_name != 'workflow_run' || github.event.workflow_run.name == 'CI') &&
+      (github.event_name != 'issue_comment' ||
+       (github.event.issue.pull_request != null &&
         (github.event.comment.user.id == 198982749 ||
          github.event.comment.user.id == 49215128)))
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       contents: read
       issues: write
       pull-requests: read
     outputs:
-      tier: ${{ steps.triage.outputs.tier }}
+      major_prs: ${{ steps.triage.outputs.major_prs }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: main
           persist-credentials: false
-      - name: Classify live Dependabot update
+      - name: Classify live Dependabot updates
         id: triage
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           EVENT_NAME: ${{ github.event_name }}
-          PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          PR_NUMBER: ${{ github.event.issue.number }}
           COMMENT_ID: ${{ github.event.comment.id }}
         run: |
           set -euo pipefail
-          [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ ]]
-          pull_file="$RUNNER_TEMP/dependabot-pr.json"
-          gh api "repos/$GH_REPO/pulls/$PR_NUMBER" > "$pull_file"
-          jq -e --arg repo "$GH_REPO" '
-            .state == "open" and .user.login == "dependabot[bot]" and
-            .user.id == 49699333 and .base.ref == "main" and
-            .head.repo.full_name == $repo and .draft == false
-          ' "$pull_file" >/dev/null
-          if jq -e '[.labels[].name] | index("factory:halt") != null' "$pull_file" >/dev/null; then
-            echo "tier=halt" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
+          case "$EVENT_NAME" in
+            workflow_run)
+              [[ "$RUN_SHA" =~ ^[0-9a-f]{40}$ ]]
+              numbers="$(jq -r '.workflow_run.pull_requests[]?.number // empty' "$GITHUB_EVENT_PATH" | sort -nu)"
+              if [ -z "$numbers" ]; then
+                numbers="$(gh api --paginate "repos/$GH_REPO/commits/$RUN_SHA/pulls" --jq '.[].number' | sort -nu)"
+              fi
+              ;;
+            issue_comment)
+              [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ ]]
+              numbers="$PR_NUMBER"
+              ;;
+            schedule)
+              numbers="$(gh api --paginate "repos/$GH_REPO/pulls?state=open&base=main&per_page=100" \
+                --jq '.[] | select(.user.id == 49699333) | .number')"
+              ;;
+            *)
+              echo "::error::Unsupported trigger."
+              exit 1
+              ;;
+          esac
+
           ensure_label() {
             gh label create "$1" --color "$2" --force
           }
           add_label() {
-            gh issue edit "$PR_NUMBER" --repo "$GH_REPO" --add-label "$1"
+            gh issue edit "$1" --repo "$GH_REPO" --add-label "$2"
           }
-          remove_label_if_present() {
-            if jq -e --arg label "$1" '[.labels[].name] | index($label) != null' "$pull_file" >/dev/null; then
-              gh issue edit "$PR_NUMBER" --repo "$GH_REPO" --remove-label "$1"
+          major_prs=()
+
+          while IFS= read -r PR_NUMBER; do
+            [ -n "$PR_NUMBER" ] || continue
+            [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ ]]
+            pull_file="$RUNNER_TEMP/dependabot-pr-$PR_NUMBER.json"
+            gh api "repos/$GH_REPO/pulls/$PR_NUMBER" > "$pull_file"
+            if ! jq -e --arg repo "$GH_REPO" '
+              .state == "open" and .user.login == "dependabot[bot]" and
+              .user.id == 49699333 and .base.ref == "main" and
+              .head.repo.full_name == $repo and .draft == false
+            ' "$pull_file" >/dev/null; then
+              echo "PR #$PR_NUMBER is not an eligible open Dependabot PR; skipping."
+              continue
             fi
-          }
-          if [ "$EVENT_NAME" = issue_comment ]; then
-            [[ "$COMMENT_ID" =~ ^[1-9][0-9]*$ ]]
-            gh api "repos/$GH_REPO/issues/comments/$COMMENT_ID" > "$RUNNER_TEMP/dependabot-comment.json"
-            gh api --paginate --slurp "repos/$GH_REPO/issues/$PR_NUMBER/comments?per_page=100" > "$RUNNER_TEMP/dependabot-comments.json"
-            comment_user="$(jq -r '.user.id' "$RUNNER_TEMP/dependabot-comment.json")"
-            comment_body="$(jq -r '.body' "$RUNNER_TEMP/dependabot-comment.json")"
-            comment_current="$(jq -r '.created_at == .updated_at' "$RUNNER_TEMP/dependabot-comment.json")"
-            head_sha="$(jq -er '.head.sha | select(test("^[0-9a-f]{40}$"))' "$pull_file")"
-            marker="<!-- factory-dependabot-decision:v1:$head_sha -->"
-            if [ "$comment_user" = 198982749 ] && [ "$comment_body" = 'Factory major review complete.' ] && [ "$comment_current" = true ]; then
-              jq -e '[.labels[].name] | index("factory:major-pending") != null and index("factory:halt") == null' "$pull_file" >/dev/null
-              ensure_label factory:dependabot-ready 146b3a
-              remove_label_if_present factory:major-pending
-              add_label factory:dependabot-ready
-              echo "tier=reviewed-major" >> "$GITHUB_OUTPUT"
-              exit 0
+            if [ "$EVENT_NAME" = workflow_run ] &&
+               [ "$(jq -r '.head.sha' "$pull_file")" != "$RUN_SHA" ]; then
+              echo "PR #$PR_NUMBER has advanced beyond this CI run; skipping."
+              continue
             fi
-            if [ "$comment_user" = 49215128 ] && [ "$comment_current" = true ] &&
-               { [ "$comment_body" = '/approve' ] || [ "$comment_body" = '/decide A' ] || [ "$comment_body" = '/decide B' ]; }; then
-              jq -e --arg marker "$marker" --argjson comment_id "$COMMENT_ID" '
-                [.[][] | select(.user.id == 41898282 and
-                  .created_at == .updated_at and (.body | contains($marker)))] as $briefs |
-                [.[][] | select(.id == $comment_id and .user.id == 49215128 and
-                  .created_at == .updated_at)] as $replies |
-                ($briefs | length == 1) and ($replies | length == 1) and
-                $replies[0].created_at > $briefs[0].created_at
-              ' "$RUNNER_TEMP/dependabot-comments.json" >/dev/null
-              jq -e '[.labels[].name] | index("needs:decision") != null' "$pull_file" >/dev/null
-              if [ "$comment_body" = '/approve' ] || [ "$comment_body" = '/decide A' ]; then
-                ensure_label factory:dependabot-ready 146b3a
-                remove_label_if_present needs:decision
-                add_label factory:dependabot-ready
-                echo "tier=approved-firebase-major" >> "$GITHUB_OUTPUT"
-              else
-                echo "Decision deferred; native auto-merge remains blocked."
-                echo "tier=deferred-firebase-major" >> "$GITHUB_OUTPUT"
-              fi
-              exit 0
+            if jq -e '[.labels[].name] | index("factory:halt") != null' "$pull_file" >/dev/null; then
+              echo "factory:halt blocks Dependabot triage for PR #$PR_NUMBER."
+              continue
             fi
-            echo "Unrecognized completion or decision comment; no labels changed."
-            echo "tier=ignored-comment" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          python3 -m scripts.factory.dependabot_policy "$pull_file" >> "$GITHUB_OUTPUT"
-          tier="$(tail -n 1 "$GITHUB_OUTPUT" | cut -d= -f2-)"
-          case "$tier" in
-            routine)
-              ensure_label factory:dependabot-ready 146b3a
-              remove_label_if_present factory:major-pending
-              add_label factory:dependabot-ready
-              ;;
-            major)
-              ensure_label factory:major-pending c26b00
-              remove_label_if_present factory:dependabot-ready
-              add_label factory:major-pending
-              ;;
-            firebase-major)
-              ensure_label needs:decision c26b00
-              remove_label_if_present factory:dependabot-ready
-              remove_label_if_present factory:major-pending
-              add_label needs:decision
+
+            if [ "$EVENT_NAME" = issue_comment ]; then
+              [[ "$COMMENT_ID" =~ ^[1-9][0-9]*$ ]]
+              comment_file="$RUNNER_TEMP/dependabot-comment-$PR_NUMBER.json"
+              comments_file="$RUNNER_TEMP/dependabot-comments-$PR_NUMBER.json"
+              gh api "repos/$GH_REPO/issues/comments/$COMMENT_ID" > "$comment_file"
+              gh api --paginate --slurp "repos/$GH_REPO/issues/$PR_NUMBER/comments?per_page=100" > "$comments_file"
+              comment_user="$(jq -r '.user.id' "$comment_file")"
+              comment_body="$(jq -r '.body' "$comment_file")"
+              comment_current="$(jq -r '.created_at == .updated_at' "$comment_file")"
               head_sha="$(jq -er '.head.sha | select(test("^[0-9a-f]{40}$"))' "$pull_file")"
               marker="<!-- factory-dependabot-decision:v1:$head_sha -->"
-              comments_file="$RUNNER_TEMP/dependabot-comments.json"
-              gh api --paginate --slurp "repos/$GH_REPO/issues/$PR_NUMBER/comments?per_page=100" > "$comments_file"
-              brief_count="$(jq --arg marker "$marker" '[.[][] | select(.user.id == 41898282 and (.body | contains($marker)))] | length' "$comments_file")"
-              if [ "$brief_count" = 0 ]; then
-                printf '%s\n\n%s\n\n%s\n\n%s\n\n%s\n' \
-                  'Should we accept this Firebase major update after migration review? @kivarsha' \
-                  'A. Proceed after reviewing the migration guide.' \
-                  'B. Defer the upgrade.' \
-                  'Recommendation: review upstream migration notes before deciding.' \
-                  "$marker" |
-                  gh issue comment "$PR_NUMBER" --repo "$GH_REPO" --body-file -
-              elif [ "$brief_count" != 1 ]; then
-                echo "::error::Multiple Firebase decision briefs exist for this PR."
-                exit 1
+              if [ "$comment_user" = 198982749 ] &&
+                 [ "$comment_body" = 'Factory major review complete.' ] &&
+                 [ "$comment_current" = true ]; then
+                jq -e '[.labels[].name] | index("factory:major-pending") != null and index("factory:halt") == null' "$pull_file" >/dev/null
+                ensure_label factory:dependabot-ready 146b3a
+                if jq -e '[.labels[].name] | index("factory:major-pending") != null' "$pull_file" >/dev/null; then
+                  gh issue edit "$PR_NUMBER" --repo "$GH_REPO" --remove-label factory:major-pending
+                fi
+                add_label "$PR_NUMBER" factory:dependabot-ready
+                continue
               fi
-              gh issue edit "$PR_NUMBER" --repo "$GH_REPO" --add-assignee kivarsha
-              ;;
-            *)
-              echo "::error::Unrecognized Dependabot update tier."
-              exit 1
-              ;;
-          esac
+              if [ "$comment_user" = 49215128 ] && [ "$comment_current" = true ] &&
+                 { [ "$comment_body" = '/approve' ] || [ "$comment_body" = '/decide A' ] || [ "$comment_body" = '/decide B' ]; }; then
+                jq -e --arg marker "$marker" --argjson comment_id "$COMMENT_ID" '
+                  [.[][] | select(.user.id == 41898282 and
+                    .created_at == .updated_at and (.body | contains($marker)))] as $briefs |
+                  [.[][] | select(.id == $comment_id and .user.id == 49215128 and
+                    .created_at == .updated_at)] as $replies |
+                  ($briefs | length == 1) and ($replies | length == 1) and
+                  $replies[0].created_at > $briefs[0].created_at
+                ' "$comments_file" >/dev/null
+                jq -e '[.labels[].name] | index("needs:decision") != null' "$pull_file" >/dev/null
+                if [ "$comment_body" = '/approve' ] || [ "$comment_body" = '/decide A' ]; then
+                  ensure_label factory:dependabot-ready 146b3a
+                  gh issue edit "$PR_NUMBER" --repo "$GH_REPO" --remove-label needs:decision
+                  add_label "$PR_NUMBER" factory:dependabot-ready
+                fi
+                continue
+              fi
+              echo "Comment is not a valid current Dependabot decision; no labels changed."
+              continue
+            fi
+
+            tier="$(python3 -m scripts.factory.dependabot_policy "$pull_file" | sed -n 's/^tier=//p')"
+            case "$tier" in
+              routine)
+                ensure_label factory:dependabot-ready 146b3a
+                if jq -e '[.labels[].name] | index("factory:major-pending") != null' "$pull_file" >/dev/null; then
+                  gh issue edit "$PR_NUMBER" --repo "$GH_REPO" --remove-label factory:major-pending
+                fi
+                add_label "$PR_NUMBER" factory:dependabot-ready
+                ;;
+              major)
+                ensure_label factory:major-pending c26b00
+                if jq -e '[.labels[].name] | index("factory:dependabot-ready") != null' "$pull_file" >/dev/null; then
+                  gh issue edit "$PR_NUMBER" --repo "$GH_REPO" --remove-label factory:dependabot-ready
+                fi
+                add_label "$PR_NUMBER" factory:major-pending
+                if ! jq -e '[.assignees[].login] | index("copilot-swe-agent[bot]") != null' "$pull_file" >/dev/null; then
+                  major_prs+=("$PR_NUMBER")
+                fi
+                ;;
+              firebase-major)
+                ensure_label needs:decision c26b00
+                for label in factory:dependabot-ready factory:major-pending; do
+                  if jq -e --arg label "$label" '[.labels[].name] | index($label) != null' "$pull_file" >/dev/null; then
+                    gh issue edit "$PR_NUMBER" --repo "$GH_REPO" --remove-label "$label"
+                  fi
+                done
+                add_label "$PR_NUMBER" needs:decision
+                head_sha="$(jq -er '.head.sha | select(test("^[0-9a-f]{40}$"))' "$pull_file")"
+                marker="<!-- factory-dependabot-decision:v1:$head_sha -->"
+                comments_file="$RUNNER_TEMP/dependabot-comments-$PR_NUMBER.json"
+                gh api --paginate --slurp "repos/$GH_REPO/issues/$PR_NUMBER/comments?per_page=100" > "$comments_file"
+                brief_count="$(jq --arg marker "$marker" '[.[][] | select(.user.id == 41898282 and (.body | contains($marker)))] | length' "$comments_file")"
+                if [ "$brief_count" = 0 ]; then
+                  printf '%s\n\n%s\n\n%s\n\n%s\n\n%s\n' \
+                    'Should we accept this Firebase major update after migration review? @kivarsha' \
+                    'A. Proceed after reviewing the migration guide.' \
+                    'B. Defer the upgrade.' \
+                    'Recommendation: review upstream migration notes before deciding.' \
+                    "$marker" |
+                    gh issue comment "$PR_NUMBER" --repo "$GH_REPO" --body-file -
+                elif [ "$brief_count" != 1 ]; then
+                  echo "::error::Multiple Firebase decision briefs exist for this PR."
+                  exit 1
+                fi
+                gh issue edit "$PR_NUMBER" --repo "$GH_REPO" --add-assignee kivarsha
+                ;;
+              *)
+                echo "::error::Unrecognized Dependabot update tier for PR #$PR_NUMBER."
+                exit 1
+                ;;
+            esac
+          done <<<"$numbers"
+          printf 'major_prs=%s\n' "$(jq -cn '$ARGS.positional | map(tonumber)' --args "${major_prs[@]}")" >> "$GITHUB_OUTPUT"
+
   assign_major:
     needs: triage
     if: >-
-      needs.triage.outputs.tier == 'major' &&
+      needs.triage.result == 'success' &&
       vars.FACTORY_ASSIGN_ENABLED == 'true' &&
       github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     environment: factory
     timeout-minutes: 5
     permissions: {}
+    strategy:
+      fail-fast: false
+      matrix:
+        pr_number: ${{ fromJSON(needs.triage.outputs.major_prs || '[]') }}
     steps:
       - name: Assign Copilot to major update
         env:
           GH_TOKEN: ${{ secrets.GH_AW_AGENT_TOKEN }}
           GH_REPO: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_NUMBER: ${{ matrix.pr_number }}
         run: |
           set -euo pipefail
           [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ ]]

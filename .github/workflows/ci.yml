@@ -37,6 +37,10 @@ jobs:
           gitleaks git --no-banner --redact=100 --log-level error
           mapfile -t workflows < <(git ls-files '.github/workflows/*.yml' ':(exclude).github/workflows/factory-planner.lock.yml')
           actionlint "${workflows[@]}"
+          if grep -R -nE '^[[:space:]]*pull_request_target:' .github/workflows --include='*.yml'; then
+            echo "::error::Public workflows must not use pull_request_target."
+            exit 1
+          fi
           # actionlint 1.7.12 predates these GitHub Actions context and job keys.
           actionlint \
             -ignore 'property "workflow_(ref|sha)" is not defined' \

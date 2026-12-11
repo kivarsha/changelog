@@ -58,6 +58,15 @@ class DependabotPolicyTests(unittest.TestCase):
         self.assertEqual(job["permissions"], {})
         self.assertFalse(any("checkout" in step.get("uses", "") for step in job["steps"]))
         self.assertEqual(len(job["steps"]), 1)
+        self.assertIn("pr_number", job["strategy"]["matrix"])
+
+    def test_dependabot_triage_uses_trusted_events_and_live_api_state(self):
+        source = (ROOT / ".github/workflows/factory-dependabot.yml").read_text()
+        self.assertNotIn("pull_request_target:", source)
+        self.assertIn("workflow_run:", source)
+        self.assertIn("schedule:", source)
+        self.assertIn("commits/$RUN_SHA/pulls", source)
+        self.assertIn('ref: main', source)
 
 
 if __name__ == "__main__":
