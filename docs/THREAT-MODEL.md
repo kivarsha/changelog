@@ -39,6 +39,13 @@ artifacts. `GH_AW_AGENT_TOKEN` remained canary, not passed to planner; its
 assignment job still disabled. Owner confirmation of decision brief's phone
 notification pending.
 
+Assignment jobs now use the separate `factory-assign` environment. Its branch
+policy permits only `main`. Remove the assignment canary from `factory` after
+the migration merges, and verify no repository or organization secret uses
+the same value. Static isolation tests run from the PR head, so a change can
+weaken its own checks. A trusted-base required check remains necessary; the
+tests do not independently establish isolation.
+
 Owner reports `factory-main` now requires PR, strict `ci-core` and `ci-ios`
 checks from GitHub Actions, and no bypass. Until walking loop proven, owner
 accepts absence of enforced plan-scope and privacy checks; add those controls
