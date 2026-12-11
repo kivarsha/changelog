@@ -17,6 +17,9 @@ privacy gate is complete.
    Ensure the agent has no private inputs or repository/environment secrets.
    Verify actual commit authors and trailers from a private test before
    relying on public agent commits; a profile display name can be personal.
+   For red-CI repair, verify **Enable automations** is available and enabled,
+   then verify Agent Merge can watch a same-repository PR. Agent Merge does
+   not merge PRs; its fixes still require the factory's checks.
 4. In repository **Settings > Environments**, verify the `factory`
    environment's deployment policy permits only the `main` branch and is
    effective on the current GitHub plan. Do not add secrets until the trusted

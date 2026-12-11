@@ -67,7 +67,9 @@ automation credential has a larger blast radius and must be revocable.
   validated base cannot change between validation and merge. Validate the
   actual merge candidate and policy revision, make halt remove queued work,
   and reconcile ambiguous merge outcomes before retrying. If unavailable,
-  keep automated merge disabled.
+  keep automated merge disabled. GitHub's [documented merge queue](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue)
+  is available for public repositories owned by organizations, not this personal
+  repository; strict up-to-date checks alone are not yet a proven equivalent here.
 - Use a separate narrowly scoped GitHub App for merging, with no ruleset bypass.
   App-created merges must actually trigger the intended push workflows. Verify
   App identity, required-check binding and merge behavior experimentally before
