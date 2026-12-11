@@ -37,9 +37,26 @@ class PrivacyTests(unittest.TestCase):
             "passed",
         )
 
+    def test_denied_terms_use_word_boundaries_and_separator_variants(self):
+        for value in ("bb-term", "bb_term", "bb term", "BB   TERM"):
+            with self.subTest(value=value):
+                self.assertEqual(
+                    privacy.check_authorized("trusted", ["trusted"], lambda: value, lambda: "bb-term"),
+                    "privacy check failed",
+                )
+        for value in ("abb-term", "bb-terminal", "prefixprivateword", "privatewordsuffix"):
+            with self.subTest(value=value):
+                self.assertEqual(
+                    privacy.check_authorized(
+                        "trusted", ["trusted"], lambda: value, lambda: "bb term\nprivateword"
+                    ),
+                    "passed",
+                )
+
     def test_missing_denylist_fails_closed(self):
-        with self.assertRaises(ValueError):
-            privacy.check_authorized("trusted", ["trusted"], lambda: "safe", lambda: "\n")
+        for denylist in ("\n", "---"):
+            with self.subTest(denylist=denylist), self.assertRaises(ValueError):
+                privacy.check_authorized("trusted", ["trusted"], lambda: "safe", lambda: denylist)
 
 
 if __name__ == "__main__":

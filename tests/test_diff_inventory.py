@@ -1,0 +1,75 @@
+import importlib.util
+import json
+import pathlib
+import subprocess
+import tempfile
+import unittest
+
+
+PATH = pathlib.Path(__file__).resolve().parents[1] / "scripts/factory/diff_inventory.py"
+SPEC = importlib.util.spec_from_file_location("diff_inventory", PATH)
+inventory = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(inventory)
+
+
+class DiffInventoryTests(unittest.TestCase):
+    def test_control_plane_always_needs_owner_tap(self):
+        for path in (".github/workflows/ci.yml", "scripts/factory/privacy.py", "scripts/repo-settings/apply.sh"):
+            with self.subTest(path=path):
+                result = inventory.classify([("D", path)])
+                self.assertTrue(result["owner_tap"])
+                self.assertTrue(result["sensitive"])
+
+    def test_existing_tests_are_protected_but_new_tests_are_not(self):
+        path = "Packages/Core/Tests/CoreTests.swift"
+        self.assertFalse(inventory.classify([("A", path)])["sensitive"])
+        self.assertTrue(inventory.classify([("M", path)])["sensitive"])
+        self.assertTrue(inventory.classify([("D", path), ("A", "old-test.swift")])["sensitive"])
+
+    def test_boundary_changes_require_a_non_deleted_architecture_update(self):
+        code = ("M", "Packages/Core/Sources/Core/Example.swift")
+        self.assertTrue(inventory.classify([code])["sensitive"])
+        self.assertTrue(inventory.classify([code, ("D", "docs/ARCHITECTURE.md")])["architecture_update_required"])
+        self.assertTrue(inventory.classify([code, ("A", "docs/decisions/notes.txt")])["architecture_update_required"])
+        self.assertFalse(inventory.classify([code, ("M", "docs/ARCHITECTURE.md")])["architecture_update_required"])
+        self.assertFalse(inventory.classify([code, ("A", "docs/decisions/0011-example.md")])["architecture_update_required"])
+
+    def test_routine_app_change_is_not_sensitive(self):
+        self.assertEqual(
+            inventory.classify([("M", "App/ChangelogApp.swift")]),
+            {"owner_tap": False, "sensitive": False, "architecture_update_required": False},
+        )
+
+    def test_git_diff_includes_rename_source(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+
+            def git(*args):
+                return subprocess.check_output(["git", "-C", directory, *args]).decode().strip()
+
+            def commit(message):
+                git(
+                    "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                    "-c", "commit.gpgsign=false", "commit", "-qm", message,
+                    "-m", "Co-authored-by: copilot-swe-agent[bot] <198982749+Copilot@users.noreply.github.com>",
+                )
+
+            git("init", "-q")
+            source = root / "tests" / "example_test.py"
+            source.parent.mkdir()
+            source.write_text("synthetic\n")
+            git("add", ".")
+            commit("base")
+            base = git("rev-parse", "HEAD")
+            source.rename(root / "ordinary.py")
+            git("add", "-A")
+            commit("head")
+            head = git("rev-parse", "HEAD")
+            result = subprocess.check_output(
+                ["python3", str(PATH), base, head], cwd=directory
+            )
+            self.assertTrue(json.loads(result)["sensitive"])
+
+
+if __name__ == "__main__":
+    unittest.main()

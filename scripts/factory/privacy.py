@@ -17,6 +17,14 @@ def _normalize(value: str) -> str:
     return unicodedata.normalize("NFKC", value).casefold()
 
 
+def _term_pattern(term: str) -> re.Pattern[str]:
+    parts = re.split(r"[-_\s]+", term.strip("-_ \t\r\n"))
+    if not all(parts):
+        raise ValueError("Privacy check configuration is unavailable.")
+    joined = r"[-_\s]+".join(re.escape(part) for part in parts)
+    return re.compile(r"(?<![^\W_])" + joined + r"(?![^\W_])")
+
+
 def check_authorized(
     author: str,
     allowed_authors: Iterable[str],
@@ -28,11 +36,11 @@ def check_authorized(
     if not author or _normalize(author) not in allowed:
         return "ignored"
 
-    terms = [_normalize(term.strip()) for term in denylist().splitlines() if term.strip()]
+    terms = [_term_pattern(_normalize(term.strip())) for term in denylist().splitlines() if term.strip()]
     if not terms:
         raise ValueError("Privacy check configuration is unavailable.")
 
     text = _normalize(content())
-    if _EMAIL.search(text) or _PHONE.search(text) or any(term in text for term in terms):
+    if _EMAIL.search(text) or _PHONE.search(text) or any(term.search(text) for term in terms):
         return "privacy check failed"
     return "passed"
