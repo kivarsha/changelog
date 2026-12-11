@@ -38,16 +38,19 @@ credentials or denylist contents in repository content, logs or chat.
    Environment secrets** and replace `COPILOT_GITHUB_TOKEN` with the inference
    token. Do not use repository secrets. Never send the
    token in chat or paste it into an issue.
-7. After the live isolation review, create the separate assignment token with
+7. Set the Actions repository variable `FACTORY_PLANNER_ENABLED` to `true`;
+   leave `FACTORY_ASSIGN_ENABLED` unset. Submit a synthetic idea and inspect
+   the live planner run while the assignment token remains a canary. The
+   default author allowlist is `kivarsha`. Confirm the owner receives a phone
+   notification for a synthetic decision brief.
+8. After the live isolation review, create the separate assignment token with
    **Only select repositories** and `changelog`. Set repository permissions
    **Actions**, **Contents**, **Issues** and **Pull requests** to **Read and
    write**; **Metadata** is automatically **Read-only**. Replace
    `GH_AW_AGENT_TOKEN` in the same environment. Record expirations privately
    and renew both tokens before they expire.
-8. After both reviews, set the Actions repository variable
-   `FACTORY_PLANNER_ENABLED` to `true`. The default author allowlist is
-   `kivarsha`. Keep the planner disabled until its isolation and assignment
-   checks have passed.
+   Then set `FACTORY_ASSIGN_ENABLED` to `true` and add a comment to the
+   synthetic idea as the owner to trigger assignment.
 9. Verify **Enable automations** is available for Agent Merge and test that
    it can repair failed CI on a same-repository PR. Agent Merge does not
    merge PRs. Verify commit authors and trailers on a synthetic test before

@@ -80,7 +80,7 @@ class PlanTests(unittest.TestCase):
 
     def test_published_plan_requires_one_marker_and_one_json_block(self):
         body = (
-            "<!-- factory-plan:v1 -->\n"
+            "Factory plan (v1)\n"
             "- [ ] Architecture/simplicity: review\n"
             "- [ ] Design/accessibility: review\n"
             "- [ ] Security/privacy: review\n"
@@ -88,7 +88,7 @@ class PlanTests(unittest.TestCase):
             "```json\n" + json.dumps(example()) + "\n```"
         )
         self.assertFalse(parse_comment(body).decision_needed)
-        for invalid in (body.replace("factory-plan:v1", "other"), body + body):
+        for invalid in (body.replace("Factory plan (v1)", "other"), body + body):
             with self.subTest(invalid=invalid), self.assertRaises(InvalidPlan):
                 parse_comment(invalid)
 

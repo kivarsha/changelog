@@ -53,6 +53,9 @@ jobs:
           "$RUNNER_TEMP/gh-aw" compile factory-planner \
             --action-tag 8320375318b28229673a6b518c5208d774f7f30c \
             --no-check-update --no-logo --actionlint=false --zizmor=false
+          # gh-aw may append the same SHA as an inline comment depending on its cache.
+          sed -i 's|github/gh-aw/actions/setup@8320375318b28229673a6b518c5208d774f7f30c # 8320375318b28229673a6b518c5208d774f7f30c|github/gh-aw/actions/setup@8320375318b28229673a6b518c5208d774f7f30c|g' \
+            .github/workflows/factory-planner.lock.yml
           git diff --exit-code -- .github/workflows/factory-planner.lock.yml
 
   ci-core:

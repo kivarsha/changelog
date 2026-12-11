@@ -1,7 +1,11 @@
 import json
+import os
+import sys
 import unittest
 from datetime import datetime, timezone
+from unittest.mock import patch
 
+from scripts.factory import decisions
 from scripts.factory.decisions import state, valid_reply
 from tests.test_planner import example
 
@@ -11,7 +15,7 @@ class DecisionTests(unittest.TestCase):
         data = example()
         data.update(decision_needed=True, question="Which option?", options=["One", "Two"], recommendation="One")
         plan = (
-            "<!-- factory-plan:v1 -->\n"
+            "Factory plan (v1)\n"
             "- [ ] Architecture/simplicity: review\n"
             "- [ ] Design/accessibility: review\n"
             "- [ ] Security/privacy: review\n"
@@ -43,6 +47,17 @@ class DecisionTests(unittest.TestCase):
         self.assertTrue(state(self.comments + [reminder])[3])
         with self.assertRaises(ValueError):
             state(self.comments + [self.comments[1]])
+
+    def test_bad_issue_does_not_block_other_reminders(self):
+        issues = [{"number": number, "user": {"login": "kivarsha"}} for number in (1, 2)]
+        with patch.object(decisions, "api", return_value=issues), \
+             patch.object(decisions, "comments", side_effect=[[], self.comments]), \
+             patch.object(decisions.subprocess, "run") as post, \
+             patch.dict(os.environ, {"GH_REPO": "kivarsha/changelog", "FACTORY_ALLOWED_AUTHORS": '["kivarsha"]'}), \
+             patch.object(sys, "argv", ["decisions.py", "remind"]):
+            with self.assertRaises(ValueError):
+                decisions.main()
+            self.assertEqual(post.call_args.args[0][:4], ["gh", "issue", "comment", "2"])
 
 
 if __name__ == "__main__":

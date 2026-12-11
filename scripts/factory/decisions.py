@@ -40,7 +40,7 @@ def state(comments):
         and comment["user"].get("id") == _BOT
     ]
     briefs = [comment for comment in bot_comments if _BRIEF in comment.get("body", "")]
-    plans = [comment for comment in bot_comments if "<!-- factory-plan:v1 -->" in comment.get("body", "")]
+    plans = [comment for comment in bot_comments if "Factory plan (v1)" in comment.get("body", "")]
     if len(briefs) != 1 or len(plans) != 1:
         raise ValueError("ambiguous decision")
     brief = briefs[0]
@@ -79,17 +79,24 @@ def main():
         allowed = json.loads(os.environ["FACTORY_ALLOWED_AUTHORS"])
         if not isinstance(allowed, list) or not all(isinstance(item, str) for item in allowed):
             raise ValueError("invalid allowlist")
+        failed = False
         for issue in issues:
             if "pull_request" in issue or issue["user"]["login"].casefold() not in {a.casefold() for a in allowed}:
                 continue
             number = int(issue["number"])
-            _, when, answered, reminded = state(comments(repo, number))
-            if not answered and not reminded and datetime.now(timezone.utc) >= when + timedelta(hours=48):
-                subprocess.run(
-                    ["gh", "issue", "comment", str(number), "--body",
-                     "@kivarsha A decision is waiting.\n\n" + _REMINDER],
-                    check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
-                )
+            try:
+                _, when, answered, reminded = state(comments(repo, number))
+                if not answered and not reminded and datetime.now(timezone.utc) >= when + timedelta(hours=48):
+                    subprocess.run(
+                        ["gh", "issue", "comment", str(number), "--body",
+                         "@kivarsha A decision is waiting.\n\n" + _REMINDER],
+                        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                    )
+            except (InvalidPlan, KeyError, TypeError, ValueError, subprocess.SubprocessError):
+                print(f"Decision follow-up failed for issue #{number}.", file=sys.stderr)
+                failed = True
+        if failed:
+            raise ValueError("one or more decision follow-ups failed")
     else:
         raise ValueError("invalid operation")
 
@@ -98,5 +105,5 @@ if __name__ == "__main__":
     try:
         main()
     except (InvalidPlan, KeyError, OSError, TypeError, ValueError, subprocess.SubprocessError):
-        print("Decision processing failed; no action was taken.", file=sys.stderr)
+        print("Decision processing failed; inspect the run status.", file=sys.stderr)
         sys.exit(1)

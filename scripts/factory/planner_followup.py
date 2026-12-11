@@ -46,22 +46,25 @@ def main():
     )
     plan = published_plan(json.loads(result.stdout), issue_number)
     original_body = os.environ["ISSUE_BODY"]
+    original_title = os.environ["ISSUE_TITLE"]
     issue = subprocess.run(
         ["gh", "api", f"repos/kivarsha/changelog/issues/{issue_number}"],
         check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
     )
     live_issue = json.loads(issue.stdout)
-    if live_issue.get("state") != "open" or live_issue.get("body") != original_body:
+    if live_issue.get("state") != "open" or live_issue.get("body") != original_body or live_issue.get("title") != original_title:
         raise InvalidPlan("issue changed")
     if form_requires_decision(original_body) and not plan.decision_needed:
         raise InvalidPlan("sensitive idea requires a decision")
     input_hash = hashlib.sha256(original_body.encode("utf-8")).hexdigest()
+    title_hash = hashlib.sha256(original_title.encode("utf-8")).hexdigest()
     if plan.decision_needed:
         with open(os.path.join(os.environ["RUNNER_TEMP"], "decision-brief.txt"), "w", encoding="utf-8") as brief:
             brief.write(decision_brief(plan))
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
         output.write(f"decision_needed={'true' if plan.decision_needed else 'false'}\n")
         output.write(f"input_hash={input_hash}\n")
+        output.write(f"title_hash={title_hash}\n")
 
 
 if __name__ == "__main__":

@@ -25,7 +25,7 @@ class AssignmentWorkflowTests(unittest.TestCase):
         )
         cls.script = json.loads(source.stdout)
 
-    def run_assignment(self, issue, comments, edited_at=None):
+    def run_assignment(self, issue, comments, edited_at=None, missing_assignment=False):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "issue.json").write_text(json.dumps(issue))
@@ -35,7 +35,7 @@ class AssignmentWorkflowTests(unittest.TestCase):
             mock.write_text(
                 "#!/bin/sh\n"
                 "case \"$*\" in\n"
-                "  *--input*) touch \"$FIXTURE_ROOT/assigned\" ;;\n"
+                "  *--input*) touch \"$FIXTURE_ROOT/assigned\"; printf '%s\\n' \"$ASSIGNMENT_RESPONSE\" ;;\n"
                 "  *graphql*) cat \"$FIXTURE_ROOT/edits.json\" ;;\n"
                 "  *comments?*) cat \"$FIXTURE_ROOT/comments.json\" ;;\n"
                 "  *) cat \"$FIXTURE_ROOT/issue.json\" ;;\n"
@@ -46,25 +46,31 @@ class AssignmentWorkflowTests(unittest.TestCase):
                 "PATH": f"{root}:{os.environ['PATH']}", "FIXTURE_ROOT": str(root),
                 "GH_REPO": "kivarsha/changelog", "EVENT_NAME": "issue_comment",
                 "ISSUE_NUMBER": "7", "ALLOWED_AUTHORS": '["kivarsha"]',
+                "ASSIGNMENT_RESPONSE": json.dumps({"assignees": [] if missing_assignment else [
+                    {"id": 198982749, "login": "copilot-swe-agent[bot]"}]}),
             }
             result = subprocess.run(["bash", "-c", self.script], env=env, capture_output=True, text=True)
-            self.assertEqual(result.returncode, 0, result.stderr)
+            if missing_assignment:
+                self.assertNotEqual(result.returncode, 0)
+            else:
+                self.assertEqual(result.returncode, 0, result.stderr)
             return (root / "assigned").exists()
 
     def fixture(self, decision=False):
         issue = {
-            "state": "open", "body": FORM, "user": {"login": "kivarsha"},
+            "state": "open", "title": "Synthetic idea", "body": FORM, "user": {"login": "kivarsha"},
             "labels": [{"name": "plan:posted"}], "assignees": [],
         }
         data = example()
         if decision:
             data.update(decision_needed=True, question="Which option?", options=["One", "Two"], recommendation="One")
             issue["labels"].append({"name": "needs:decision"})
-        plan = "<!-- factory-plan:v1 -->\n```json\n" + json.dumps(data) + "\n```"
+        plan = "Factory plan (v1)\n```json\n" + json.dumps(data) + "\n```"
         bot = {"id": 41898282}
         comments = [
             {"user": bot, "body": plan, "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z"},
-            {"user": bot, "body": "<!-- factory-input:v1:" + hashlib.sha256(FORM.encode()).hexdigest() + " -->",
+            {"user": bot, "body": "<!-- factory-input:v2:" + hashlib.sha256(issue["title"].encode()).hexdigest()
+             + ":" + hashlib.sha256(FORM.encode()).hexdigest() + " -->",
              "created_at": "2026-01-02T00:00:00Z", "updated_at": "2026-01-02T00:00:00Z"},
         ]
         if decision:
@@ -76,6 +82,8 @@ class AssignmentWorkflowTests(unittest.TestCase):
         issue, comments = self.fixture()
         self.assertTrue(self.run_assignment(issue, comments))
         self.assertFalse(self.run_assignment(issue | {"body": FORM + "changed"}, comments))
+        self.assertFalse(self.run_assignment(issue | {"title": "Different idea"}, comments))
+        self.run_assignment(issue, comments, missing_assignment=True)
         self.assertFalse(self.run_assignment(issue, comments, "2026-01-03T00:00:00Z"))
         self.assertFalse(self.run_assignment(issue | {"labels": issue["labels"] + [{"name": "factory:halt"}]}, comments))
         self.assertFalse(self.run_assignment(issue | {"assignees": [{"login": "copilot-swe-agent[bot]"}]}, comments))
@@ -85,7 +93,8 @@ class AssignmentWorkflowTests(unittest.TestCase):
         bad_plan[0]["body"] = bad_plan[0]["body"].replace('"risk": "low"', '"risk": "high"')
         self.assertFalse(self.run_assignment(issue, bad_plan))
         sensitive = FORM.replace("[ ] Data", "[x] Data")
-        comments[1]["body"] = "<!-- factory-input:v1:" + hashlib.sha256(sensitive.encode()).hexdigest() + " -->"
+        comments[1]["body"] = ("<!-- factory-input:v2:" + hashlib.sha256(issue["title"].encode()).hexdigest()
+                               + ":" + hashlib.sha256(sensitive.encode()).hexdigest() + " -->")
         self.assertFalse(self.run_assignment(issue | {"body": sensitive}, comments))
 
     def test_decision_needs_a_later_unedited_owner_reply(self):

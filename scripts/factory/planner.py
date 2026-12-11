@@ -113,7 +113,7 @@ def parse_plan(raw: str) -> Plan:
 
 def parse_comment(body: str) -> Plan:
     """Extract the one machine-readable plan from a published comment."""
-    if not isinstance(body, str) or body.count("<!-- factory-plan:v1 -->") != 1:
+    if not isinstance(body, str) or body.count("Factory plan (v1)") != 1:
         raise InvalidPlan("invalid plan")
     for label in ("Architecture/simplicity", "Design/accessibility", "Security/privacy", "Test"):
         if len(re.findall(rf"(?m)^- \[ \] {re.escape(label)}:", body)) != 1:
