@@ -93,9 +93,10 @@ class AutoMergeWorkflowTests(unittest.TestCase):
         self.assertEqual(calls, ["pr merge 7 --repo kivarsha/changelog --auto --merge"])
 
     def test_schedule_sweeps_open_pull_requests(self):
-        status, calls = self.execute(self.eligible_pull(), event_name="schedule")
-        self.assertEqual(status, 0)
-        self.assertEqual(calls, ["pr merge 7 --repo kivarsha/changelog --auto --merge"])
+        for event in ("schedule", "workflow_dispatch"):
+            status, calls = self.execute(self.eligible_pull(), event_name=event)
+            self.assertEqual(status, 0)
+            self.assertEqual(calls, ["pr merge 7 --repo kivarsha/changelog --auto --merge"])
 
     def test_failed_ci_does_not_enable_auto_merge(self):
         status, calls = self.execute(self.eligible_pull(), conclusion="failure")
