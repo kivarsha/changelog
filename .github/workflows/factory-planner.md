@@ -47,14 +47,16 @@ jobs:
     permissions:
       issues: read
     steps:
-      - name: Refuse to publish a second plan
+      - name: Refuse to reuse a plan or decision brief
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}
         run: |
           gh api --paginate --slurp "repos/$GH_REPO/issues/$ISSUE_NUMBER/comments?per_page=100" |
-            jq -e '[.[][] | select(.user.id == 41898282 and (.body | contains("Factory plan (v1)")))] | length == 0' >/dev/null
+            jq -e '[.[][] | select(.user.id == 41898282 and
+              ((.body | contains("Factory plan (v1)")) or
+               (.body | contains("<!-- factory-decision:v"))))] | length == 0' >/dev/null
       - id: result
         run: echo "output=ok" >> "$GITHUB_OUTPUT"
   activation:

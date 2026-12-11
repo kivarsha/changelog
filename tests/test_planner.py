@@ -113,6 +113,31 @@ class PlanTests(unittest.TestCase):
             self.assertNotEqual(subprocess.run(["bash", "-e", "-c", script], env=env, capture_output=True).returncode, 0)
             self.assertFalse((root / "deleted").exists())
 
+    def test_existing_decision_prevents_replanning(self):
+        source = subprocess.run(
+            ["ruby", "-ryaml", "-rjson", "-e",
+             'doc = File.read(ARGV[0]).split("---", 3)[1]; '
+             'puts JSON.generate(YAML.safe_load(doc)["jobs"]["deduplicate"]["steps"][0]["run"])',
+             str(Path(__file__).resolve().parents[1] / ".github/workflows/factory-planner.md")],
+            check=True, stdout=subprocess.PIPE, text=True,
+        )
+        script = json.loads(source.stdout)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            mock = root / "gh"
+            mock.write_text('#!/bin/sh\ncat "$FIXTURE_ROOT/comments.json"\n')
+            mock.chmod(0o755)
+            env = os.environ | {"PATH": f"{root}:{os.environ['PATH']}", "FIXTURE_ROOT": str(root),
+                                "GH_REPO": "kivarsha/changelog", "ISSUE_NUMBER": "7"}
+            comments = root / "comments.json"
+            comments.write_text("[[]]")
+            self.assertEqual(subprocess.run(["bash", "-e", "-o", "pipefail", "-c", script],
+                                            env=env, capture_output=True).returncode, 0)
+            comments.write_text(json.dumps([[{"user": {"id": 41898282},
+                                              "body": "<!-- factory-decision:v2:42 -->"}]]))
+            self.assertNotEqual(subprocess.run(["bash", "-e", "-o", "pipefail", "-c", script],
+                                               env=env, capture_output=True).returncode, 0)
+
     def test_rejects_duplicate_keys_and_large_or_malformed_output(self):
         for raw in ('{"risk":"low","risk":"high"}', "not json", "x" * 16385):
             with self.subTest(raw=raw[:30]), self.assertRaises(InvalidPlan):

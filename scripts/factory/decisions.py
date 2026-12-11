@@ -88,7 +88,8 @@ def main():
                 _, when, answered, reminded, conflicted, plan_id = state(comments(repo, number))
                 if not answered and not reminded and datetime.now(timezone.utc) >= when + timedelta(hours=48):
                     message = ("Conflicting replies need resolving; remove superseded replies."
-                               if conflicted else "A decision is waiting.")
+                               if conflicted else
+                               "A decision is waiting. If replies conflict, remove superseded replies.")
                     subprocess.run(
                         ["gh", "issue", "comment", str(number), "--body",
                          f"@kivarsha {message}\n\n<!-- factory-decision-reminder:v2:{plan_id} -->"],

@@ -71,9 +71,12 @@ test.
 The reminder exists in the candidate workflow; processing owner replies,
 the weekly digest and the other escalation triggers are not yet verified.
 Conflicting valid owner replies block assignment; remove the superseded reply
-before retrying. If plan verification fails, the workflow removes its own
-unverified plan comment. An allowlisted author can add a label to the issue to
-retry planning; this recovery still needs an end-to-end test.
+before retrying. The single reminder also explains how to resolve conflicts;
+there is no second notification if a conflict appears later. If plan
+verification fails, the workflow removes its own unverified plan comment. An
+allowlisted author can add a label to retry planning, but a prior decision
+brief blocks replanning to prevent an old reply authorizing a new plan. In
+that case, use a new issue. This recovery still needs an end-to-end test.
 
 Actions has a planned $50 monthly cap; AI and other usage need separate
 limits. Escalate unresolved decisions, failed security gates, suspected
