@@ -77,6 +77,13 @@ class RegisterMergeAppTests(unittest.TestCase):
         self.assertEqual(secret_call.kwargs["input"], b"synthetic")
         self.assertNotIn("synthetic", secret_call.args[0])
 
+    def test_environment_is_rechecked_before_storing_a_key(self):
+        with mock.patch.object(register, "verify_environment", side_effect=ValueError), \
+             mock.patch.object(register.subprocess, "run") as run:
+            with self.assertRaises(ValueError):
+                register.store_app({"pem": "synthetic", "id": 123})
+        run.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()
