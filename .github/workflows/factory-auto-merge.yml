@@ -12,7 +12,9 @@ jobs:
       github.event.pull_request.head.repo.full_name == github.repository &&
       !github.event.pull_request.draft &&
       (contains(fromJSON(vars.FACTORY_ALLOWED_AUTHORS || '["kivarsha"]'), github.event.pull_request.user.login) ||
-       (github.event.pull_request.user.type == 'Bot' && github.event.pull_request.user.id == 198982749))
+       (github.event.pull_request.user.type == 'Bot' &&
+        (github.event.pull_request.user.id == 198982749 ||
+         github.event.pull_request.user.id == 49699333)))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -32,9 +34,24 @@ jobs:
              [ "$(gh pr view "$PR_NUMBER" --json autoMergeRequest --jq '.autoMergeRequest != null')" = true ]; then
             gh pr merge "$PR_NUMBER" --disable-auto
           fi
-          gh api "repos/$GH_REPO/pulls/$PR_NUMBER" | jq -e --arg repo "$GH_REPO" --argjson allowed "$ALLOWED_AUTHORS" '
-            . as $pr | .state == "open" and .base.ref == "main" and .head.repo.full_name == $repo and
-            .draft == false and ([.labels[].name] | index("factory:halt") == null) and
-            (($allowed | index($pr.user.login)) != null or (.user.type == "Bot" and .user.id == 198982749))
-          ' >/dev/null
+          pull="$(gh api "repos/$GH_REPO/pulls/$PR_NUMBER")"
+          eligible="$(jq -r --arg repo "$GH_REPO" --argjson allowed "$ALLOWED_AUTHORS" '
+            . as $pr | ([.labels[].name]) as $labels |
+            .state == "open" and .base.ref == "main" and .head.repo.full_name == $repo and
+            .draft == false and ($labels | index("factory:halt") == null) and
+            (if $pr.user.id == 49699333 then
+              ($labels | index("factory:dependabot-ready") != null and
+               index("factory:major-pending") == null and index("needs:decision") == null)
+             else
+              (($allowed | index($pr.user.login)) != null or
+               ($pr.user.type == "Bot" and $pr.user.id == 198982749))
+             end)
+          ' <<<"$pull")"
+          if [ "$eligible" != true ]; then
+            if [ "$(jq -r '.user.id' <<<"$pull")" = 49699333 ]; then
+              exit 0
+            fi
+            echo "::error::Pull request is not eligible for native auto-merge."
+            exit 1
+          fi
           gh pr merge "$PR_NUMBER" --auto --merge

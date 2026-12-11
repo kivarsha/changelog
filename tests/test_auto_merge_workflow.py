@@ -56,6 +56,21 @@ class AutoMergeWorkflowTests(unittest.TestCase):
         self.assertNotEqual(status, 0)
         self.assertEqual(calls, ["pr merge 7 --disable-auto"])
 
+    def test_dependabot_requires_triage_ready_and_no_blocking_labels(self):
+        pull = {
+            "state": "open", "base": {"ref": "main"},
+            "head": {"repo": {"full_name": "kivarsha/changelog"}},
+            "draft": False, "labels": [{"name": "factory:dependabot-ready"}],
+            "user": {"login": "dependabot[bot]", "type": "Bot", "id": 49699333},
+        }
+        status, calls = self.execute(pull)
+        self.assertEqual(status, 0)
+        self.assertEqual(calls, ["pr merge 7 --disable-auto", "pr merge 7 --auto --merge"])
+        for label in ("factory:major-pending", "needs:decision", "factory:halt"):
+            status, calls = self.execute(pull | {"labels": [{"name": label}]})
+            self.assertEqual(status, 0)
+            self.assertEqual(calls, ["pr merge 7 --disable-auto"])
+
 
 if __name__ == "__main__":
     unittest.main()
