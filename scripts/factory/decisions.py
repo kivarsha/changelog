@@ -8,6 +8,7 @@ import subprocess
 import sys
 
 from scripts.factory.planner import InvalidPlan, parse_comment
+from scripts.factory.watchdog import metric
 
 
 _BOT = 41898282
@@ -95,6 +96,7 @@ def main():
                          f"@kivarsha {message}\n\n<!-- factory-decision-reminder:v2:{plan_id} -->"],
                         check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
                     )
+                    metric("decision_reminded", number)
             except (InvalidPlan, KeyError, TypeError, ValueError, subprocess.SubprocessError):
                 print(f"Decision follow-up failed for issue #{number}.", file=sys.stderr)
                 failed = True

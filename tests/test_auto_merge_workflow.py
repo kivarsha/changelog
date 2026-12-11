@@ -22,7 +22,7 @@ class AutoMergeWorkflowTests(unittest.TestCase):
 
     def execute(
         self, pull, *, run_sha=SHA, conclusion="success", event_name="workflow_run",
-        event_pull_requests=None, associated_prs=None, failed_merge_state=None,
+        event_pull_requests=None, associated_prs=None, failed_merge_state=None, watchdog_valid=True,
     ):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -44,12 +44,15 @@ class AutoMergeWorkflowTests(unittest.TestCase):
                 "  api)\n"
                 "    case \"$*\" in\n"
                 "      *\"commits/\"*\"/pulls\"*) jq -r '.[].number' \"$FIXTURE_ROOT/associated.json\" ;;\n"
+                "      *\"actions/runs/99\"*) printf '%s\\n' '{\"path\":\".github/workflows/factory-watchdog.yml\",\"head_branch\":\"main\",\"event\":\"schedule\",\"status\":\"completed\",\"conclusion\":\"success\"}' ;;\n"
                 "      *\"pulls?state=open\"*) printf '7\\n' ;;\n"
                 "      *\"pulls/7\"*) if [ -f \"$FIXTURE_ROOT/failed\" ]; then cat \"$FIXTURE_ROOT/after.json\"; else cat \"$FIXTURE_ROOT/pull.json\"; fi ;;\n"
                 "      *) echo \"unmatched API: $*\" >&2; exit 1 ;;\n"
                 "    esac ;;\n"
                 "  pr) shift; printf 'pr %s\\n' \"$*\" >> \"$FIXTURE_ROOT/calls\"; "
                 "if [ \"$FAIL_MERGE\" = true ]; then touch \"$FIXTURE_ROOT/failed\"; exit 1; fi ;;\n"
+                "  run) if [ \"$WATCHDOG_VALID\" = true ]; then printf '%s\\n' "
+                "'factory-metric:v1 {\"version\":1,\"action\":\"draft_created\",\"number\":7}'; fi ;;\n"
                 "  *) exit 1 ;;\n"
                 "esac\n"
             )
@@ -61,6 +64,7 @@ class AutoMergeWorkflowTests(unittest.TestCase):
                 "RUN_SHA": run_sha, "RUN_CONCLUSION": conclusion,
                 "ALLOWED_AUTHORS": '["kivarsha"]',
                 "FAIL_MERGE": str(failed_merge_state is not None).lower(),
+                "WATCHDOG_VALID": str(watchdog_valid).lower(),
             }
             result = subprocess.run(["bash", "-c", self.script], env=env, capture_output=True, text=True)
             calls = (root / "calls").read_text().splitlines() if (root / "calls").exists() else []
@@ -123,6 +127,21 @@ class AutoMergeWorkflowTests(unittest.TestCase):
         ))
         self.assertEqual(status, 0)
         self.assertEqual(calls, ["pr merge 7 --repo kivarsha/changelog --disable-auto"])
+
+    def test_only_watchdog_created_actions_bot_prs_are_eligible(self):
+        bot = {"login": "github-actions[bot]", "type": "Bot", "id": 41898282}
+        pull = self.eligible_pull(user=bot, head={"sha": SHA, "ref": "work",
+                                                  "repo": {"full_name": "kivarsha/changelog"}},
+                                  body="Branch: `work`\n\n<!-- factory-watchdog:branch:v1:99 -->")
+        status, calls = self.execute(pull)
+        self.assertEqual(status, 0)
+        self.assertEqual(calls, ["pr merge 7 --repo kivarsha/changelog --auto --merge"])
+        status, calls = self.execute(pull | {"body": "Unrelated automation"})
+        self.assertEqual(status, 0)
+        self.assertEqual(calls, [])
+        status, calls = self.execute(pull, watchdog_valid=False)
+        self.assertEqual(status, 0)
+        self.assertEqual(calls, [])
 
     def test_merge_race_only_ignores_failures_when_pull_is_closed(self):
         pull = self.eligible_pull(auto_merge={"enabled_at": "2026-01-01T00:00:00Z"})

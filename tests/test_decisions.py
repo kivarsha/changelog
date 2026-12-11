@@ -86,10 +86,12 @@ class DecisionTests(unittest.TestCase):
         with patch.object(decisions, "api", return_value=issues), \
              patch.object(decisions, "comments", return_value=self.comments + [reply, reply | {"body": "/decide B"}]), \
              patch.object(decisions.subprocess, "run") as post, \
+             patch.object(decisions, "metric") as metric, \
              patch.dict(os.environ, {"GH_REPO": "kivarsha/changelog", "FACTORY_ALLOWED_AUTHORS": '["kivarsha"]'}), \
              patch.object(sys, "argv", ["decisions.py", "remind"]):
             decisions.main()
             self.assertIn("Conflicting replies", post.call_args.args[0][-1])
+            metric.assert_called_once_with("decision_reminded", 2)
 
 
 if __name__ == "__main__":
