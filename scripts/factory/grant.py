@@ -90,5 +90,5 @@ def evaluate(*, issue_ids, changes, plan, approval, owner, planner, labels, now,
             and any(pattern.fullmatch(path) for pattern in patterns)
             for status, path in changes
         )
-    except (KeyError, TypeError, ValueError, json.JSONDecodeError):
+    except (AttributeError, KeyError, TypeError, ValueError):
         return False

@@ -86,6 +86,11 @@ class GrantTests(unittest.TestCase):
         )
         self.assertFalse(grant.evaluate(**self.args))
 
+    def test_malformed_timestamps_fail_closed(self):
+        self.args["plan"]["created_at"] = None
+        self.args["plan"]["updated_at"] = None
+        self.assertFalse(grant.evaluate(**self.args))
+
 
 if __name__ == "__main__":
     unittest.main()
