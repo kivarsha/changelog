@@ -72,6 +72,14 @@ class WorkflowInvariantsTest < Minitest::Test
     refute_empty check(changed)
   end
 
+  def test_repository_workflows_do_not_use_pull_request_target
+    workflows = Dir.glob(File.join(__dir__, "..", ".github", "workflows", "*.yml"))
+    refute_empty workflows
+    workflows.each do |path|
+      refute_match(/^\s*pull_request_target:/, File.read(path), path)
+    end
+  end
+
   def test_rejects_untrusted_workflow_run_checkout
     changed = BASE.sub("[push]", "[workflow_run]")
     refute_empty check(changed)
