@@ -38,7 +38,11 @@ privacy gate is complete.
 6. If the chosen planner needs a personal Copilot token, create a fine-grained
    token with only the documented Copilot Requests permission. Store it only
    where the reviewed planner isolates it from agents and PR code. Do not
-   create or enter it until that mechanism has been verified.
+   create or enter it until that mechanism has been verified. GitHub documents
+   a separate user token for programmatic Copilot issue assignment: repository
+   metadata read and Actions, Contents, Issues and Pull Requests read/write.
+   Scope that token to this repository and do not create it until the trusted
+   assignment path has been reviewed.
 7. Set the private-term denylist only in the reviewed trusted privacy
    environment or service. Never show, print, commit or send its value.
    The privacy guard and its secret input are not implemented yet.
