@@ -33,6 +33,8 @@ def check_authorized(
 ) -> str:
     """Return ignored, passed, or the same failure for every privacy match."""
     allowed = {_normalize(login) for login in allowed_authors}
+    if not allowed or "" in allowed:
+        raise ValueError("Privacy check configuration is unavailable.")
     if not author or _normalize(author) not in allowed:
         return "ignored"
 

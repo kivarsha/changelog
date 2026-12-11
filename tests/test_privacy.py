@@ -58,6 +58,13 @@ class PrivacyTests(unittest.TestCase):
             with self.subTest(denylist=denylist), self.assertRaises(ValueError):
                 privacy.check_authorized("trusted", ["trusted"], lambda: "safe", lambda: denylist)
 
+    def test_missing_allowlist_fails_closed_without_reading_content(self):
+        def unexpected():
+            self.fail("misconfigured checks must not read content or the secret")
+
+        with self.assertRaises(ValueError):
+            privacy.check_authorized("trusted", [], unexpected, unexpected)
+
 
 if __name__ == "__main__":
     unittest.main()
