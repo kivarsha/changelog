@@ -3,8 +3,8 @@
 Status: Accepted
 
 ## Context
-The factory needs a working end-to-end loop before hardening, signing and
-shared storage are added.
+Factory needs working end-to-end loop before hardening, signing, shared
+storage.
 
 ## Decision
 First build a walking skeleton using synthetic inputs and no secrets
@@ -23,6 +23,6 @@ Signing and TestFlight follow public hardening; shared backend work follows
 that.
 
 ## Consequences
-The planner, agent assignment, merge and red-CI repair are not yet verified
-end to end. The public design still has unresolved check-provenance,
-head-binding and grant-consumption risks described in the threat model.
+Planner, agent assignment, merge, red-CI repair not yet verified end to end.
+Public design still has unresolved check-provenance, head-binding,
+grant-consumption risks described in threat model.
