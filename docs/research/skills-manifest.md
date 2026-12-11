@@ -3,10 +3,10 @@
 Research only. Checked live 2026-12-11 with `gh api`, `git clone
 --filter=blob:none`, `gh skill install --pin` into scratch repo, GitHub docs.
 
-Installed today: none. "Listed" = selected earlier, not installed (ADR 0005).
-Adoption PR activates 13 listed skills plus day-1 picks: 18 skills,
-1 agent. Firebase waits for Phase 2.
-Routing below applies after that PR lands.
+Installed (ADR 0012, cap 8): `caveman`, `caveman-commit`, `humanizer`, `pr`,
+`writing-for-agents`, `review-ios-ui-apple-hig`, `ios-accessibility`,
+`diagnose-ci-gate`. Rest of day-1 list and "Listed" items (ADR 0005) wait for
+a new decision; `design-review` agent not added. Firebase waits for Phase 2.
 
 Scope: skills, agents, tools for Linux cloud agent, macOS CI, gh-aw factory.
 Out of scope: CI caching, metrics ledger, retro agent.
