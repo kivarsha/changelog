@@ -1,7 +1,20 @@
 # Factory threat model and hardening plan
 
-Status: design; these controls are not yet evidence that the factory is safe
-to enable or that this repository is ready to become public.
+Status: design; the repository is public, but these controls are not yet
+evidence that the factory's intended safeguards are implemented.
+
+The first iteration is a public walking skeleton with synthetic inputs and
+no secrets reachable by agents. Its checks and merge policy are not enforced
+by rulesets. On 2026-12-11 the owner authorized publication before hardening,
+after the coordinator reported scanning all refs, commits, issues and PRs:
+15 commits, no personal-term hits and only noreply author emails. This report
+does not establish that artifacts, logs, attachments or every other gate
+below were inspected.
+
+On 2026-12-11 the owner disabled Copilot workflow-run approval. Maintain
+zero repository-level secrets, place any future secrets only in environments
+restricted to `main`, and keep the default `GITHUB_TOKEN` read-only. Verify
+the effective settings rather than treating this record as live evidence.
 
 ## Assets and trust boundaries
 
@@ -69,7 +82,21 @@ automation credential has a larger blast radius and must be revocable.
   and reconcile ambiguous merge outcomes before retrying. If unavailable,
   keep automated merge disabled. GitHub's [documented merge queue](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue)
   is available for public repositories owned by organizations, not this personal
-  repository; strict up-to-date checks alone are not yet a proven equivalent here.
+  repository. GitHub's strict required-check policy requires a branch to be
+  up to date at merge, but does not validate the other mutable predicates here.
+- The proposed public ruleset uses GitHub's strict required checks for base
+  freshness. This does not bind an owner label to a head SHA: an issue-label
+  event records the actor and time, not the labeled head, and commit dates
+  can be chosen by the author. A trusted record of the labeled head is needed.
+  Nor does a passing commit check expire when an approval, issue, label or PR
+  body changes. Closing an issue on merge alone cannot serialize two PRs
+  that both passed while it was open. These are unresolved limitations, not
+  guarantees of the private iteration.
+- A GitHub Actions check source identifies the Actions App, not a particular
+  trusted workflow. A PR-controlled workflow can produce a check with the
+  same name. Control-plane path classification alone must not be presented
+  as proof of the check's provenance. The public gate requires independent
+  verification of the tested workflow and check issuer.
 - Use a separate narrowly scoped GitHub App for merging, with no ruleset bypass.
   Register it only from an owner-controlled computer; the registration helper
   does not print the one-time code or private key and checks the `factory`

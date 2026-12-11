@@ -1,0 +1,42 @@
+name: Unsigned simulator build
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  build:
+    runs-on: ${{ vars.IOS_RUNNER || 'xcode-27' }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Install pinned XcodeGen
+        run: |
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip \
+            -o "$RUNNER_TEMP/xcodegen.zip"
+          echo '85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  '"$RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP/xcodegen"
+          echo "$RUNNER_TEMP/xcodegen/xcodegen/bin" >> "$GITHUB_PATH"
+      - name: Build unsigned simulator app
+        run: |
+          xcodegen generate
+          xcodebuild -project Changelog.xcodeproj -scheme Changelog \
+            -sdk iphonesimulator -configuration Debug \
+            -derivedDataPath "$RUNNER_TEMP/derived" \
+            CODE_SIGNING_ALLOWED=NO build
+          ditto -c -k --sequesterRsrc --keepParent \
+            "$RUNNER_TEMP/derived/Build/Products/Debug-iphonesimulator/Changelog.app" \
+            "$RUNNER_TEMP/Changelog-simulator.zip"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Changelog-unsigned-simulator
+          path: ${{ runner.temp }}/Changelog-simulator.zip
+          if-no-files-found: error
+          retention-days: 7

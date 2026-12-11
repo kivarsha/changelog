@@ -1,6 +1,6 @@
 # Control-plane merge policy
 
-Status: Accepted
+Status: Superseded by [0011](0011-iterative-factory.md)
 
 ## Context
 Automated changes to factory enforcement need independent human oversight.

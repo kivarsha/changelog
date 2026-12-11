@@ -13,5 +13,9 @@ for one-way doors. Fully checked PRs auto-merge and merges enter batched
 TestFlight releases, subject to independently verified security controls.
 
 ## Consequences
-The automation stays disabled until its security invariants can be enforced.
-The council is deferred until cross-family execution is verified.
+A walking skeleton precedes the full safeguards. The owner made the
+repository public after the scan recorded in 0003. The skeleton uses
+synthetic inputs and no agent-accessible secrets; its merge policy is not
+enforced by rulesets. The factory must meet the remaining threat-model gates
+before relying on its controls. The council is deferred until cross-family
+execution is verified.

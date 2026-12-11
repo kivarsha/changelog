@@ -84,25 +84,31 @@ class RepoSettingsTests(unittest.TestCase):
 
     def test_rules_pin_apps_and_never_grant_bypass(self):
         result, calls = self.run_apply(
-            "rules", CI_CHECK_APP_ID="300", PLAN_SCOPE_APP_ID="100", PRIVACY_APP_ID="200"
+            "rules", FACTORY_APP_ID="100"
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         write = next(call for call in calls if "POST" in call["args"])
         payload = json.loads(write["payload"])
         self.assertEqual(payload["bypass_actors"], [])
         status_rule = next(rule for rule in payload["rules"] if rule["type"] == "required_status_checks")
+        self.assertTrue(status_rule["parameters"]["strict_required_status_checks_policy"])
         checks = status_rule["parameters"]["required_status_checks"]
         self.assertEqual({check["context"]: check["integration_id"] for check in checks}, {
-            "ci-core": 300, "ci-ios": 300,
-            "factory/plan-scope": 100, "factory/privacy": 200,
+            "ci-core": 15368, "ci-ios": 15368,
+            "factory/plan-scope": 100, "factory/privacy": 100,
         })
 
     def test_rules_reject_shared_actions_issuer(self):
         result, calls = self.run_apply(
-            "rules", CI_CHECK_APP_ID="15368", PLAN_SCOPE_APP_ID="100", PRIVACY_APP_ID="200"
+            "rules", FACTORY_APP_ID="15368"
         )
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(any("POST" in call["args"] or "PUT" in call["args"] for call in calls))
+
+    def test_auto_merge_refuses_private_repo(self):
+        result, calls = self.run_apply("auto-merge", "private")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(any("PATCH" in call["args"] for call in calls))
 
 
 if __name__ == "__main__":

@@ -37,7 +37,7 @@ class RegisterMergeAppTests(unittest.TestCase):
         self.assertEqual(app["redirect_url"], "http://127.0.0.1:12345/callback")
         self.assertEqual(
             app["default_permissions"],
-            {"contents": "write", "pull_requests": "write", "checks": "read", "statuses": "read"},
+            {"contents": "write", "pull_requests": "write", "checks": "write", "issues": "write", "statuses": "read"},
         )
 
     def test_callback_requires_state_before_exchanging_code(self):

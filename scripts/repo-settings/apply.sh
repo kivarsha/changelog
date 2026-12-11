@@ -56,11 +56,9 @@ case "$phase" in
     echo "Interaction limits expire after one month and need renewal."
     ;;
   rules)
-    : "${CI_CHECK_APP_ID:?Set the verified dedicated CI-check App ID}"
-    : "${PLAN_SCOPE_APP_ID:?Set the verified dedicated scope-check App ID}"
-    : "${PRIVACY_APP_ID:?Set the verified dedicated privacy-check App ID}"
-    [[ "$CI_CHECK_APP_ID" =~ ^[0-9]+$ && "$PLAN_SCOPE_APP_ID" =~ ^[0-9]+$ && "$PRIVACY_APP_ID" =~ ^[0-9]+$ ]] || {
-      echo "App IDs must be numeric." >&2
+    : "${FACTORY_APP_ID:?Set the verified factory App ID}"
+    [[ "$FACTORY_APP_ID" =~ ^[0-9]+$ && "$FACTORY_APP_ID" != 0 ]] || {
+      echo "App ID must be a positive number." >&2
       exit 1
     }
     if [[ "$(gh api "$api" --jq .private)" != false ]]; then
@@ -68,8 +66,8 @@ case "$phase" in
       exit 1
     fi
     actions_id="$(gh api apps/github-actions --jq .id)"
-    if [[ "$CI_CHECK_APP_ID" == "$actions_id" || "$PLAN_SCOPE_APP_ID" == "$actions_id" || "$PRIVACY_APP_ID" == "$actions_id" ]]; then
-      echo "The shared GitHub Actions App cannot be a trusted check issuer." >&2
+    if [[ "$FACTORY_APP_ID" == "$actions_id" ]]; then
+      echo "The factory checks require the dedicated App, not GitHub Actions." >&2
       exit 1
     fi
     ruleset="$(gh api --paginate "$api/rulesets" --jq '.[] | select(.name == "factory-main") | .id')"
@@ -77,8 +75,7 @@ case "$phase" in
       echo "Multiple factory-main rulesets exist; resolve the ambiguity manually." >&2
       exit 1
     fi
-    payload="$(jq -n --argjson ci "$CI_CHECK_APP_ID" --argjson scope "$PLAN_SCOPE_APP_ID" \
-      --argjson privacy "$PRIVACY_APP_ID" '{
+    payload="$(jq -n --argjson ci "$actions_id" --argjson factory "$FACTORY_APP_ID" '{
         name: "factory-main", target: "branch", enforcement: "active", bypass_actors: [],
         conditions: {ref_name: {include: ["refs/heads/main"], exclude: []}},
         rules: [
@@ -94,8 +91,8 @@ case "$phase" in
             required_status_checks: [
               {context: "ci-core", integration_id: $ci},
               {context: "ci-ios", integration_id: $ci},
-              {context: "factory/plan-scope", integration_id: $scope},
-              {context: "factory/privacy", integration_id: $privacy}
+              {context: "factory/plan-scope", integration_id: $factory},
+              {context: "factory/privacy", integration_id: $factory}
             ]
           }}
         ]
@@ -107,13 +104,21 @@ case "$phase" in
     fi
     echo "Rules installed; verify the issuers and check behavior independently before enabling any merger."
     ;;
+  auto-merge)
+    if [[ "$(gh api "$api" --jq .private)" != false ]]; then
+      echo "Auto-merge is reserved for the public repository after the safety gates pass." >&2
+      exit 1
+    fi
+    gh api --method PATCH "$api" -F allow_auto_merge=true --silent
+    echo "Auto-merge is available; individual PRs still require the protected factory workflow."
+    ;;
   final)
     echo "This separate step is intentionally manual: only after proving PR jobs secretless," >&2
     echo "disable Copilot's Require approval for workflow runs in repository settings." >&2
     exit 1
     ;;
   *)
-    echo "Usage: bash scripts/repo-settings/apply.sh {prepare|public|rules|final}" >&2
+    echo "Usage: bash scripts/repo-settings/apply.sh {prepare|public|rules|auto-merge|final}" >&2
     echo "Never changes visibility or disables Copilot workflow approval." >&2
     exit 2
     ;;

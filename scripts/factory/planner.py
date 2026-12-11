@@ -1,0 +1,89 @@
+"""Pure admission and plan validation; this module does not run a workflow."""
+
+import json
+import re
+from dataclasses import dataclass
+
+
+_LOGIN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?\Z")
+_MAX_PLAN_BYTES = 16384
+_LENSES = ("architecture", "design", "security", "test")
+
+
+class InvalidPlan(ValueError):
+    pass
+
+
+def admitted(actor: str, author: str, allowed_logins: frozenset[str]) -> bool:
+    """Check both identities against a trusted, explicitly configured allowlist."""
+    if not isinstance(allowed_logins, frozenset) or not allowed_logins:
+        return False
+    if not all(isinstance(login, str) and _LOGIN.fullmatch(login) for login in allowed_logins):
+        return False
+    if not isinstance(actor, str) or not isinstance(author, str):
+        return False
+    if not _LOGIN.fullmatch(actor) or not _LOGIN.fullmatch(author):
+        return False
+    allowed = {login.casefold() for login in allowed_logins}
+    return actor.casefold() in allowed and author.casefold() in allowed
+
+
+@dataclass(frozen=True)
+class Plan:
+    architecture: str
+    design: str
+    security: str
+    test: str
+    risk: str
+    decision_needed: bool
+    options: tuple[str, ...]
+    recommendation: str
+
+
+def _object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    result: dict[str, object] = {}
+    for key, value in pairs:
+        if key in result:
+            raise InvalidPlan("invalid plan")
+        result[key] = value
+    return result
+
+
+def _text(value: object, *, allow_empty: bool = False) -> str:
+    if not isinstance(value, str) or len(value) > 4000:
+        raise InvalidPlan("invalid plan")
+    value = value.strip()
+    if not value and not allow_empty:
+        raise InvalidPlan("invalid plan")
+    return value
+
+
+def parse_plan(raw: str) -> Plan:
+    """Validate untrusted model output without treating it as authorization."""
+    if not isinstance(raw, str) or len(raw.encode("utf-8", errors="surrogatepass")) > _MAX_PLAN_BYTES:
+        raise InvalidPlan("invalid plan")
+    try:
+        data = json.loads(raw, object_pairs_hook=_object)
+    except (ValueError, RecursionError):
+        raise InvalidPlan("invalid plan") from None
+    keys = {*_LENSES, "risk", "decision_needed", "options", "recommendation"}
+    if not isinstance(data, dict) or set(data) != keys:
+        raise InvalidPlan("invalid plan")
+    lenses = {name: _text(data[name]) for name in _LENSES}
+    risk = data["risk"]
+    needed = data["decision_needed"]
+    options = data["options"]
+    if risk not in ("low", "medium", "high") or type(needed) is not bool:
+        raise InvalidPlan("invalid plan")
+    if not isinstance(options, list) or len(options) > 3:
+        raise InvalidPlan("invalid plan")
+    options = tuple(_text(option) for option in options)
+    recommendation = _text(data["recommendation"], allow_empty=True)
+    if needed:
+        if not options or not recommendation:
+            raise InvalidPlan("invalid plan")
+        if len(" ".join((*options, recommendation)).split()) > 60:
+            raise InvalidPlan("invalid plan")
+    elif options or recommendation:
+        raise InvalidPlan("invalid plan")
+    return Plan(**lenses, risk=risk, decision_needed=needed, options=options, recommendation=recommendation)

@@ -1,6 +1,6 @@
 Changelog is a native iPhone app with a dependency-free domain core.
 The planned backend is shared storage with a local journal and snapshot.
-The software factory is gated automation; its controls are not yet enabled.
+The public factory starts with an unenforced walking skeleton.
 
 ## App containers
 
@@ -29,8 +29,8 @@ flowchart LR
     Merge --> Release[Batched TestFlight]
 ```
 
-This is the intended process, not a claim that automation is implemented.
-Threat-model requirements must be verified before privileged automation runs.
+This is the intended process, not a claim that the entire loop works. The
+first iteration uses synthetic inputs and has no enforced merge gates.
 
 ## Invariants
 
@@ -47,12 +47,15 @@ security/privacy and test checklist review. The owner approves plans or
 decides consequential options, not routine PRs. One-way doors need a
 cross-family council when verified tooling supports it.
 
-The intended merge policy requires all checks, a trusted scope/privacy gate
-and no halt; all merged changes enter a batched TestFlight release. Until
-the safeguards in the threat model are implemented and verified, autonomous
-merge and release remain disabled. Signing and TestFlight are Phase 1B.
-Control-plane changes require an owner-tap merge; no merger exists yet to
-enforce that restriction.
+The walking skeleton aims to plan, implement, test, merge and produce
+an unsigned simulator build; it has no enforced merge gates. Its planner and
+merge step are not yet implemented. The simulator artifact is not a signed
+device build or a TestFlight release.
+
+The later public factory requires strict checks, trusted scope/privacy gates,
+and an owner tap for control-plane changes. Those controls are not yet
+implemented or verified. Signing and TestFlight follow the public hardening
+iteration.
 
 Actions has a planned $50 monthly cap; AI and other usage need separate
 limits. Escalate unresolved decisions, failed security gates, suspected

@@ -64,7 +64,8 @@ def manifest(port=None):
         "default_permissions": {
             "contents": "write",
             "pull_requests": "write",
-            "checks": "read",
+            "checks": "write",
+            "issues": "write",
             "statuses": "read",
         },
         "default_events": [],
