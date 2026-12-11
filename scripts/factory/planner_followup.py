@@ -10,15 +10,17 @@ import sys
 from scripts.factory.planner import InvalidPlan, form_requires_decision, parse_comment
 
 
-def decision_brief(plan):
+def decision_brief(plan, comment_id):
     if not plan.decision_needed:
+        raise InvalidPlan("invalid plan")
+    if not isinstance(comment_id, int) or comment_id <= 0:
         raise InvalidPlan("invalid plan")
     options = "\n".join(f"{letter}. {text}" for letter, text in zip("ABC", plan.options))
     return (
         f"{plan.question} @kivarsha\n\n{options}\n\n"
         f"Recommendation: {plan.recommendation}\n\n"
         "Reply `/decide A`, `/decide B`, `/decide C` or `/approve`.\n\n"
-        "<!-- factory-decision:v1 -->\n"
+        f"<!-- factory-decision:v2:{comment_id} -->\n"
     )
 
 
@@ -60,7 +62,7 @@ def main():
     title_hash = hashlib.sha256(original_title.encode("utf-8")).hexdigest()
     if plan.decision_needed:
         with open(os.path.join(os.environ["RUNNER_TEMP"], "decision-brief.txt"), "w", encoding="utf-8") as brief:
-            brief.write(decision_brief(plan))
+            brief.write(decision_brief(plan, comment_id))
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
         output.write(f"decision_needed={'true' if plan.decision_needed else 'false'}\n")
         output.write(f"input_hash={input_hash}\n")

@@ -51,7 +51,7 @@ class PlanTests(unittest.TestCase):
         plan = parse_plan(json.dumps(decision))
         self.assertEqual(plan.options, ("Option A", "Option B"))
         self.assertTrue(plan.decision_needed)
-        brief = decision_brief(plan)
+        brief = decision_brief(plan, 42)
         self.assertEqual(brief.splitlines()[0], "Which option? @kivarsha")
         self.assertLessEqual(len(brief.split()), 60)
 
@@ -81,7 +81,7 @@ class PlanTests(unittest.TestCase):
         data = example()
         data.update(decision_needed=True, question="word " * 38 + "question?",
                     options=["One", "Two", "Three"], recommendation="One")
-        brief = decision_brief(parse_plan(json.dumps(data)))
+        brief = decision_brief(parse_plan(json.dumps(data)), 42)
         self.assertLessEqual(len(brief.split()), 60)
 
     def test_failed_plan_cleanup_only_removes_the_expected_bot_comment(self):

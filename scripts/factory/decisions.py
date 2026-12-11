@@ -11,10 +11,6 @@ from scripts.factory.planner import InvalidPlan, parse_comment
 
 
 _BOT = 41898282
-_BRIEF = "<!-- factory-decision:v1 -->"
-_REMINDER = "<!-- factory-decision-reminder:v1 -->"
-
-
 def timestamp(value):
     return datetime.fromisoformat(value.replace("Z", "+00:00"))
 
@@ -39,9 +35,13 @@ def state(comments):
         if isinstance(comment, dict) and isinstance(comment.get("user"), dict)
         and comment["user"].get("id") == _BOT
     ]
-    briefs = [comment for comment in bot_comments if _BRIEF in comment.get("body", "")]
     plans = [comment for comment in bot_comments if "Factory plan (v1)" in comment.get("body", "")]
-    if len(briefs) != 1 or len(plans) != 1:
+    if len(plans) != 1 or not isinstance(plans[0].get("id"), int) or plans[0]["id"] <= 0:
+        raise ValueError("ambiguous decision")
+    marker = f'<!-- factory-decision:v2:{plans[0]["id"]} -->'
+    reminder = f'<!-- factory-decision-reminder:v2:{plans[0]["id"]} -->'
+    briefs = [comment for comment in bot_comments if marker in comment.get("body", "")]
+    if len(briefs) != 1:
         raise ValueError("ambiguous decision")
     brief = briefs[0]
     if any(item.get("created_at") != item.get("updated_at") for item in (brief, plans[0])):
@@ -50,9 +50,9 @@ def state(comments):
     if not plan.decision_needed:
         raise ValueError("not a decision")
     brief_time = timestamp(brief["created_at"])
-    answered = any(valid_reply(comment, brief_time, len(plan.options)) for comment in comments)
-    reminded = any(_REMINDER in comment.get("body", "") for comment in bot_comments)
-    return plan, brief_time, answered, reminded
+    replies = {comment["body"].strip() for comment in comments if valid_reply(comment, brief_time, len(plan.options))}
+    reminded = any(reminder in comment.get("body", "") for comment in bot_comments)
+    return plan, brief_time, len(replies) == 1, reminded, len(replies) > 1, plans[0]["id"]
 
 
 def api(path, paginate=False):
@@ -85,11 +85,13 @@ def main():
                 continue
             number = int(issue["number"])
             try:
-                _, when, answered, reminded = state(comments(repo, number))
+                _, when, answered, reminded, conflicted, plan_id = state(comments(repo, number))
                 if not answered and not reminded and datetime.now(timezone.utc) >= when + timedelta(hours=48):
+                    message = ("Conflicting replies need resolving; remove superseded replies."
+                               if conflicted else "A decision is waiting.")
                     subprocess.run(
                         ["gh", "issue", "comment", str(number), "--body",
-                         "@kivarsha A decision is waiting.\n\n" + _REMINDER],
+                         f"@kivarsha {message}\n\n<!-- factory-decision-reminder:v2:{plan_id} -->"],
                         check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
                     )
             except (InvalidPlan, KeyError, TypeError, ValueError, subprocess.SubprocessError):

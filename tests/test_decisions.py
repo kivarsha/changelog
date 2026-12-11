@@ -23,9 +23,9 @@ class DecisionTests(unittest.TestCase):
             "```json\n" + json.dumps(data) + "\n```"
         )
         self.comments = [
-            {"user": {"id": 41898282}, "body": plan,
+            {"id": 42, "user": {"id": 41898282}, "body": plan,
              "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z"},
-            {"user": {"id": 41898282}, "body": "Which option? @kivarsha\n<!-- factory-decision:v1 -->",
+            {"user": {"id": 41898282}, "body": "Which option? @kivarsha\n<!-- factory-decision:v2:42 -->",
              "created_at": "2026-01-02T00:00:00Z", "updated_at": "2026-01-02T00:00:00Z"},
         ]
 
@@ -40,13 +40,20 @@ class DecisionTests(unittest.TestCase):
         self.assertTrue(valid_reply(reply | {"body": "/approve"}, when, 2))
 
     def test_state_identifies_replies_and_one_reminder(self):
-        _, _, answered, reminded = state(self.comments)
+        _, _, answered, reminded, _, _ = state(self.comments)
         self.assertFalse(answered)
         self.assertFalse(reminded)
-        reminder = {"user": {"id": 41898282}, "body": "<!-- factory-decision-reminder:v1 -->"}
+        reminder = {"user": {"id": 41898282}, "body": "<!-- factory-decision-reminder:v2:42 -->"}
         self.assertTrue(state(self.comments + [reminder])[3])
         with self.assertRaises(ValueError):
             state(self.comments + [self.comments[1]])
+        reply = {"user": {"login": "kivarsha"}, "body": "/decide A",
+                 "created_at": "2026-01-03T00:00:00Z", "updated_at": "2026-01-03T00:00:00Z"}
+        self.assertTrue(state(self.comments + [reply])[2])
+        self.assertFalse(state(self.comments + [reply, reply | {"body": "/decide B"}])[2])
+        self.assertTrue(state(self.comments + [reply, reply | {"body": "/decide B"}])[4])
+        with self.assertRaises(ValueError):
+            state([self.comments[0] | {"id": 43}, self.comments[1]])
 
     def test_bad_issue_does_not_block_other_reminders(self):
         issues = [{"number": number, "user": {"login": "kivarsha"}} for number in (1, 2)]
@@ -58,6 +65,18 @@ class DecisionTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 decisions.main()
             self.assertEqual(post.call_args.args[0][:4], ["gh", "issue", "comment", "2"])
+
+    def test_conflict_gets_one_reminder_with_resolution(self):
+        issues = [{"number": 2, "user": {"login": "kivarsha"}}]
+        reply = {"user": {"login": "kivarsha"}, "body": "/decide A",
+                 "created_at": "2026-01-03T00:00:00Z", "updated_at": "2026-01-03T00:00:00Z"}
+        with patch.object(decisions, "api", return_value=issues), \
+             patch.object(decisions, "comments", return_value=self.comments + [reply, reply | {"body": "/decide B"}]), \
+             patch.object(decisions.subprocess, "run") as post, \
+             patch.dict(os.environ, {"GH_REPO": "kivarsha/changelog", "FACTORY_ALLOWED_AUTHORS": '["kivarsha"]'}), \
+             patch.object(sys, "argv", ["decisions.py", "remind"]):
+            decisions.main()
+            self.assertIn("Conflicting replies", post.call_args.args[0][-1])
 
 
 if __name__ == "__main__":

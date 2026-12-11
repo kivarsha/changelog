@@ -101,9 +101,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}
+          COMMENT_ID: ${{ needs.safe_outputs.outputs.comment_id }}
         run: |
+          [[ "$COMMENT_ID" =~ ^[1-9][0-9]*$ ]]
           count="$(gh api --paginate --slurp "repos/$GH_REPO/issues/$ISSUE_NUMBER/comments?per_page=100" |
-            jq '[.[][] | select(.user.id == 41898282 and (.body | contains("<!-- factory-decision:v1 -->")))] | length')"
+            jq --arg marker "<!-- factory-decision:v2:$COMMENT_ID -->" \
+              '[.[][] | select(.user.id == 41898282 and (.body | contains($marker)))] | length')"
           if [ "$count" = 0 ]; then
             gh issue comment "$ISSUE_NUMBER" --body-file "$RUNNER_TEMP/decision-brief.txt"
           elif [ "$count" != 1 ]; then

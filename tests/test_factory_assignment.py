@@ -25,7 +25,8 @@ class AssignmentWorkflowTests(unittest.TestCase):
         )
         cls.script = json.loads(source.stdout)
 
-    def run_assignment(self, issue, comments, edited_at=None, missing_assignment=False, sweep_failure=False):
+    def run_assignment(self, issue, comments, edited_at=None, missing_assignment=False,
+                       sweep_failure=False, sweep_read_failure=False):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "issue.json").write_text(json.dumps(issue))
@@ -42,23 +43,26 @@ class AssignmentWorkflowTests(unittest.TestCase):
                 "  *graphql*) cat \"$FIXTURE_ROOT/edits.json\" ;;\n"
                 "  *comments?*) cat \"$FIXTURE_ROOT/comments.json\" ;;\n"
                 "  *'issues?state=open'*) printf '%s\\n' '[[{\"number\":7},{\"number\":8}]]' ;;\n"
+                "  *issues/7*) if [ \"$READ_FAILURE\" = 1 ]; then exit 1; fi; cat \"$FIXTURE_ROOT/issue.json\" ;;\n"
                 "  *) cat \"$FIXTURE_ROOT/issue.json\" ;;\n"
                 "esac\n"
             )
             mock.chmod(0o755)
             env = os.environ | {
                 "PATH": f"{root}:{os.environ['PATH']}", "FIXTURE_ROOT": str(root),
-                "GH_REPO": "kivarsha/changelog", "EVENT_NAME": "workflow_run" if sweep_failure else "issue_comment",
+                "GH_REPO": "kivarsha/changelog",
+                "EVENT_NAME": "workflow_run" if sweep_failure or sweep_read_failure else "issue_comment",
                 "ISSUE_NUMBER": "7", "ALLOWED_AUTHORS": '["kivarsha"]',
+                "READ_FAILURE": "1" if sweep_read_failure else "0",
                 "ASSIGNMENT_RESPONSE": json.dumps({"assignees": [] if missing_assignment or sweep_failure else [
                     {"id": 198982749, "login": "copilot-swe-agent[bot]"}]}),
             }
             result = subprocess.run(["bash", "-c", self.script], env=env, capture_output=True, text=True)
-            if missing_assignment or sweep_failure:
+            if missing_assignment or sweep_failure or sweep_read_failure:
                 self.assertNotEqual(result.returncode, 0)
             else:
                 self.assertEqual(result.returncode, 0, result.stderr)
-            if sweep_failure:
+            if sweep_failure or sweep_read_failure:
                 self.assertTrue((root / "second").exists())
             return (root / "assigned").exists()
 
@@ -74,13 +78,13 @@ class AssignmentWorkflowTests(unittest.TestCase):
         plan = "Factory plan (v1)\n```json\n" + json.dumps(data) + "\n```"
         bot = {"id": 41898282}
         comments = [
-            {"user": bot, "body": plan, "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z"},
+            {"id": 42, "user": bot, "body": plan, "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z"},
             {"user": bot, "body": "<!-- factory-input:v2:" + hashlib.sha256(issue["title"].encode()).hexdigest()
              + ":" + hashlib.sha256(FORM.encode()).hexdigest() + " -->",
              "created_at": "2026-01-02T00:00:00Z", "updated_at": "2026-01-02T00:00:00Z"},
         ]
         if decision:
-            comments.append({"user": bot, "body": "<!-- factory-decision:v1 -->",
+            comments.append({"user": bot, "body": "<!-- factory-decision:v2:42 -->",
                              "created_at": "2026-01-02T00:00:00Z", "updated_at": "2026-01-02T00:00:00Z"})
         return issue, comments
 
@@ -91,6 +95,7 @@ class AssignmentWorkflowTests(unittest.TestCase):
         self.assertFalse(self.run_assignment(issue | {"title": "Different idea"}, comments))
         self.run_assignment(issue, comments, missing_assignment=True)
         self.run_assignment(issue, comments, sweep_failure=True)
+        self.run_assignment(issue, comments, sweep_read_failure=True)
         self.assertFalse(self.run_assignment(issue, comments, "2026-01-03T00:00:00Z"))
         self.assertFalse(self.run_assignment(issue | {"labels": issue["labels"] + [{"name": "factory:halt"}]}, comments))
         self.assertFalse(self.run_assignment(issue | {"assignees": [{"login": "copilot-swe-agent[bot]"}]}, comments))
@@ -110,6 +115,7 @@ class AssignmentWorkflowTests(unittest.TestCase):
         reply = {"user": {"login": "kivarsha"}, "body": "/decide B",
                  "created_at": "2026-01-03T00:00:00Z", "updated_at": "2026-01-03T00:00:00Z"}
         self.assertTrue(self.run_assignment(issue, comments + [reply]))
+        self.assertFalse(self.run_assignment(issue, [comments[0] | {"id": 43}, *comments[1:], reply]))
         self.assertFalse(self.run_assignment(issue, comments + [reply, reply | {"body": "/decide A"}]))
         self.assertTrue(self.run_assignment(issue, comments + [reply, reply]))
         self.assertFalse(self.run_assignment(issue, comments + [reply | {"body": "/decide C"}]))
