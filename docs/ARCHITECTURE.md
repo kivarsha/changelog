@@ -2,6 +2,10 @@ Changelog is a native iPhone app with a dependency-free domain core.
 The planned backend is shared storage with a local journal and snapshot.
 The public factory starts with a CI-gated walking skeleton.
 
+CodeQL's default setup remains active. A separate Swift shadow workflow
+uses Xcode 26 and a manual app build with uploads disabled; verify extraction
+of both `App/` and `Packages/Core` before changing the default setup.
+
 ## App containers
 
 ```mermaid
