@@ -30,7 +30,19 @@ class WorkflowInvariantsTest < Minitest::Test
   end
 
   def test_rejects_missing_required_job
-    refute_empty check(BASE.sub("ci-ios:", "other:"))
+    refute_empty check(BASE.sub("ci-core:", "other:"))
+    refute_empty FactoryWorkflowInvariants.validate(".github/workflows/ci-ios.yml", BASE.sub("ci-ios:", "other:"), BASE, [])
+  end
+
+  def test_ios_workflow_runs_on_pull_requests_and_main_pushes
+    path = File.join(__dir__, "..", ".github", "workflows", "ci-ios.yml")
+    workflow = FactoryWorkflowInvariants.parse(File.read(path))
+    events = workflow.fetch("on", workflow[true])
+    assert events.key?("pull_request")
+    assert_equal ["main"], events.fetch("push").fetch("branches")
+    assert_empty FactoryWorkflowInvariants.validate(".github/workflows/ci-ios.yml", File.read(path), nil, [])
+    changed = File.read(path).sub("contents: read", "contents: write")
+    refute_empty FactoryWorkflowInvariants.validate(".github/workflows/ci-ios.yml", changed, nil, [])
   end
 
   def test_rejects_write_escalation
