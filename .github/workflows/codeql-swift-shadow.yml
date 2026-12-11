@@ -1,0 +1,46 @@
+name: CodeQL Swift shadow
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "11 4 * * 1"
+
+permissions: {}
+
+jobs:
+  swift-shadow:
+    runs-on: macos-26
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Select Xcode 26
+        run: |
+          xcode="$(find /Applications -maxdepth 1 -type d -name 'Xcode_26*.app' -print | sort | tail -n 1)"
+          test -n "$xcode"
+          echo "DEVELOPER_DIR=$xcode/Contents/Developer" >> "$GITHUB_ENV"
+          DEVELOPER_DIR="$xcode/Contents/Developer" xcodebuild -version
+      - name: Install pinned XcodeGen
+        run: |
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip \
+            -o "$RUNNER_TEMP/xcodegen.zip"
+          echo '85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  '"$RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP/xcodegen"
+          echo "$RUNNER_TEMP/xcodegen/xcodegen/bin" >> "$GITHUB_PATH"
+      - uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3
+        with:
+          languages: swift
+          build-mode: manual
+      - name: Build app and Core for extraction
+        run: |
+          xcodegen generate
+          xcodebuild -project Changelog.xcodeproj -scheme Changelog \
+            -sdk iphonesimulator CODE_SIGNING_ALLOWED=NO build
+      - uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3
+        with:
+          upload: never

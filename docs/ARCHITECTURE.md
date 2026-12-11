@@ -2,6 +2,10 @@ Changelog = native iPhone app, dependency-free domain core.
 Planned backend: shared storage, local journal + snapshot.
 Public factory starts with CI-gated walking skeleton.
 
+CodeQL's default setup remains active. A separate Swift shadow workflow
+uses Xcode 26 and a manual app build with uploads disabled; verify extraction
+of both `App/` and `Packages/Core` before changing the default setup.
+
 ## App containers
 
 ```mermaid
