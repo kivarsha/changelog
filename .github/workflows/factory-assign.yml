@@ -15,7 +15,29 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  models:
+    if: vars.FACTORY_ASSIGN_ENABLED == 'true' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      implementer: ${{ steps.models.outputs.implementer }}
+      sensitive: ${{ steps.models.outputs.sensitive }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Resolve model policy
+        id: models
+        run: |
+          set -euo pipefail
+          echo "implementer=$(ruby scripts/factory/models.rb .github/factory/models.yml implementer api)" >> "$GITHUB_OUTPUT"
+          echo "sensitive=$(ruby scripts/factory/models.rb .github/factory/models.yml implementer_sensitive api)" >> "$GITHUB_OUTPUT"
+
   assign:
+    needs: models
     if: >-
       vars.FACTORY_ASSIGN_ENABLED == 'true' &&
       github.ref == 'refs/heads/main' &&
@@ -39,6 +61,8 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}
           ALLOWED_AUTHORS: ${{ vars.FACTORY_ALLOWED_AUTHORS || '["kivarsha"]' }}
+          IMPLEMENTER_MODEL: ${{ needs.models.outputs.implementer }}
+          SENSITIVE_MODEL: ${{ needs.models.outputs.sensitive }}
         run: |
           set -euo pipefail
           jq -e 'type == "array" and length > 0 and all(.[]; type == "string")' <<<"$ALLOWED_AUTHORS" >/dev/null
@@ -118,7 +142,20 @@ jobs:
               ' >/dev/null; then
               continue
             fi
-            if ! printf '%s\n' '{"assignees":["copilot-swe-agent[bot]"],"agent_assignment":{"base_branch":"main"}}' |
+            sensitive="$(jq -nr --slurpfile pages "$comments_file" '
+              [$pages[0][][] | select(.user.id == 41898282 and .created_at == .updated_at and
+                (.body | contains("Factory plan (v1)")))] as $plans |
+              ($plans[0].body | capture("(?s)```json\\s*\\n(?<json>.*?)\\n```").json | fromjson) |
+              (.risk == "high" or .decision_needed == true)
+            ' </dev/null)"
+            case "$sensitive" in
+              true) model="$SENSITIVE_MODEL" ;;
+              false) model="$IMPLEMENTER_MODEL" ;;
+              *) echo "::error::Could not determine model tier for issue #$number."; exit 1 ;;
+            esac
+            [ -n "$model" ]
+            if ! jq -n --arg model "$model" \
+              '{assignees:["copilot-swe-agent[bot]"],agent_assignment:{base_branch:"main",model:$model}}' |
               gh api --method POST "repos/$GH_REPO/issues/$number/assignees" --input - |
               jq -e 'any(.assignees[]; .id == 198982749 or .login == "copilot-swe-agent[bot]")' >/dev/null; then
               echo "::error::Copilot assignment failed for issue #$number."

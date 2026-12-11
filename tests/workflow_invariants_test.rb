@@ -2,6 +2,7 @@
 
 require "minitest/autorun"
 require_relative "../scripts/factory/workflow-invariants"
+require_relative "../scripts/factory/models"
 
 class WorkflowInvariantsTest < Minitest::Test
   SHA = "a" * 40
@@ -114,5 +115,45 @@ class WorkflowInvariantsTest < Minitest::Test
     assert FactoryWorkflowInvariants.control_plane?(["scripts/install-ci-tools.sh"])
     refute FactoryWorkflowInvariants.control_plane?(["Packages/Core/Sources/Core/CareEvent.swift"])
     refute FactoryWorkflowInvariants.control_plane?(["App/FactoryView.swift"])
+  end
+
+  def test_repository_model_policy
+    root = File.expand_path("..", __dir__)
+    config = FactoryModels.load(File.join(root, ".github/factory/models.yml"))
+    workflows = Dir.glob(File.join(root, ".github/workflows/*.md"))
+    refute_empty workflows
+    workflows.each do |path|
+      FactoryModels.validate_workflow(config, File.basename(path), File.read(path))
+    end
+    Dir.glob(File.join(root, ".github/agents/*.agent.md")).each do |path|
+      FactoryModels.validate_agent(config, File.read(path))
+    end
+  end
+
+  def test_rejects_unpinned_or_unapproved_model_knobs
+    root = File.expand_path("..", __dir__)
+    config = FactoryModels.load(File.join(root, ".github/factory/models.yml"))
+    workflow = File.read(File.join(root, ".github/workflows/factory-planner.md"))
+    assert_raises(ArgumentError) do
+      FactoryModels.validate_workflow(config, "factory-planner.md", workflow.sub("model: gpt-6.2-astra", "model: auto"))
+    end
+    assert_raises(ArgumentError) do
+      FactoryModels.validate_workflow(config, "factory-planner.md", workflow.sub("    model: gpt-6.2-astra\n", ""))
+    end
+    assert_raises(ArgumentError) { FactoryModels.validate_agent(config, "---\nname: test\n---\n") }
+    assert_raises(ArgumentError) { FactoryModels.validate_agent(config, "---\nmodel: claude-haiku-5.5\n---\n") }
+  end
+
+  def test_compiled_planner_and_detector_use_policy_without_fallback
+    root = File.expand_path("..", __dir__)
+    config = FactoryModels.load(File.join(root, ".github/factory/models.yml"))
+    lock = YAML.safe_load_file(File.join(root, ".github/workflows/factory-planner.lock.yml"))
+    { "agent" => "planner", "detection" => "threat_detection" }.each do |job, role|
+      environments = lock.fetch("jobs").fetch(job).fetch("steps").filter_map { |step| step["env"] }
+      model_envs = environments.select { |env| env.key?("COPILOT_MODEL") }
+      assert_equal 1, model_envs.length
+      assert_equal FactoryModels.for_role(config, role, "gh_aw"), model_envs.first.fetch("COPILOT_MODEL")
+      refute model_envs.first.key?("GH_AW_MODEL_FALLBACK")
+    end
   end
 end

@@ -1,0 +1,13 @@
+tiers:
+  high:
+    gh_aw: gpt-6.2-astra
+    api: gpt-6.2-astra
+  mid:
+    gh_aw: gpt-6.2-sol
+    api: gpt-6.2-sol
+roles:
+  planner: high
+  threat_detection: high
+  implementer: mid
+  implementer_sensitive: high
+  dependabot: mid
