@@ -46,10 +46,18 @@ privacy checks; add those controls in the immediately following hardening
 iteration. In this gap control-plane changes can auto-merge with CI alone.
 The owner accepts the risk that an agent could weaken in-repo guards for
 future PRs. The planned compensating controls below are not yet enforced.
-The synchronize handler disables and re-enables auto-merge, but cannot close
-the race before its job starts; only a required per-head trusted check can.
-The current `factory:halt` handling is likewise advisory and applies to the
-individual issue or PR, not a verified repository-wide emergency stop.
+GitHub's default public-repository policy blocks `pull_request_target` runs
+at startup. Auto-merge and Dependabot workflows use trusted `workflow_run`
+after CI, `issue_comment` where needed, and scheduled reconciliation. They
+execute from `main`, inspect live PR state through the API, verify the run
+head against the current PR head, disable any existing auto-merge request
+before re-evaluating that head, and never check out PR code or consume run
+artifacts. If `workflow_run.pull_requests` is empty, the controller searches
+by head SHA and rechecks each live PR. A schedule catches missed events and
+label changes; it is a backstop, not an immediate emergency stop.
+Iteration 2 plan-scope and privacy checks must use `workflow_run`,
+`issue_comment` or `schedule`, never `pull_request_target`. Run artifacts and
+API responses are untrusted data.
 Issue-form headings and checkboxes identify the expected input shape, not
 cryptographic proof of which UI created an issue. The assignment workflow
 accepts only allowlisted authors and rechecks the published input hash, the
@@ -78,7 +86,7 @@ automation credential has a larger blast radius and must be revocable.
 | Spoofed checks | Security-critical required checks must come from a dedicated trusted GitHub App, not just share a name or the general GitHub Actions issuer. PR-controlled workflows must not access its credentials. The merger independently checks the exact head SHA, source App, conclusions and applicable rules; missing, stale, ambiguous or incomplete results fail closed. Verify GitHub's actual ruleset and check-source behavior before enabling merge. |
 | Agent-edited workflows | Trusted checks run from the protected base, never the PR head. Sensitive and control-plane changes require an approved narrow plan and syntactic workflow checks. A different-family review blocks control-plane changes on Blocker findings, with at most two rounds before escalation. No privileged job checks out or executes PR code or uses PR-controlled scripts, artifacts, caches or dependencies. A `main`-only environment does not protect secrets from a malicious workflow already merged into `main`; independent review is not proof against collusion or mistakes. Rulesets, repository settings and environment secrets remain outside agents' reach. These controls are not yet active. |
 | Secrets | No repository-level secrets. Prefer short-lived GitHub App installation tokens scoped to one repository and minimum permissions, minted only in protected environments restricted to `main`. Separate credentials by purpose. Never place secrets in prompts, PR jobs, artifacts, command arguments or logs. Rotate and revoke on suspicion; disable automation first. |
-| Fork PRs | Treat all PR builds and agent-branch push workflows as untrusted, even before a PR exists. Use ephemeral runners, read-only tokens, no secrets or OIDC and no privileged cache access; require approval for fork runs. Ensure untrusted branch pushes cannot trigger privileged jobs or releases, including downstream workflows. Never combine untrusted checkout with `pull_request_target` privileges or workflow-run privileges. Privileged checks use GitHub APIs to inspect bounded data only, and treat API responses as untrusted. |
+| Fork PRs | Treat all PR builds and agent-branch push workflows as untrusted, even before a PR exists. Use ephemeral runners, read-only tokens, no secrets or OIDC and no privileged cache access; require approval for fork runs. Ensure untrusted branch pushes cannot trigger privileged jobs or releases, including downstream workflows. Never combine untrusted checkout or artifacts with `workflow_run` privileges; do not use `pull_request_target`, which GitHub blocks by default for public repositories. Privileged checks run from `main`, use GitHub APIs to inspect bounded live state, verify exact head SHAs, and treat API responses as untrusted. |
 | PII leaks | Privately screen owner-authored inputs before posting. Never put personal information, real exports or derived fixtures in repository history, CI, prompts, examples, issues, comments, logs or artifacts. Agents may push directly to the public repository under the no-private-input invariant; this accepts residual disclosure risk. A trusted guard scans allowlisted authors' agent branches, full PR diffs, issues and comments for PII patterns and a secret denylist, without executing PR code or printing matches. Never evaluate or react to content from anyone else, including untrusted material embedded in a trusted submission. Restrict interactions to collaborators and verify limits remain active; they expire. On any hit give the same generic outcome, `privacy check failed`, halt the factory, delete the verified factory-owned agent branch or minimize the comment, and notify the owner privately without echoing content. Fail closed on missing secret, truncation or API errors. An observer can see that trusted content was hidden; it must not be possible to distinguish a pattern hit from a denylist hit or submit guesses through an allowlisted actor. Public scanning is detective, not preventive: content may already have been copied or notified before removal or minimization. A guard cannot prove absence of all personal information. |
 | Runaway cost | Restrict triggers and actors; enforce admission limits before allocating resources, with concurrency, timeouts, rate limits and bounded retries. Set a $50 monthly Actions budget with a stop-spending policy where supported, and monitor Actions and AI usage separately. Confirm actual enforcement and billing before enabling; alerts alone are not a hard cap, and an Actions budget does not cap AI credits or free runner usage. Provide a trusted emergency stop outside public repository content, including cancellation and credential revocation. |
 
@@ -134,17 +142,23 @@ automation credential has a larger blast radius and must be revocable.
   trusted workflow. A PR-controlled workflow can produce a check with the
   same name. Control-plane path classification alone must not be presented
   as proof of the check's provenance. The public gate requires independent
-  verification of the tested workflow and check issuer.
+  verification of the tested workflow and check issuer. CI also fails if any
+  workflow declares `pull_request_target`, preventing a regression to the
+  public-repository startup failure.
 - Use a separate narrowly scoped GitHub App for merging, with no ruleset bypass.
   Register it only from an owner-controlled computer; the registration helper
   does not print the one-time code or private key and checks the `factory`
   environment before storing the key. Its live GitHub flow remains unverified.
   App-created merges must actually trigger the intended push workflows. Verify
   App identity, required-check binding and merge behavior experimentally before
-  enabling it. GitHub documents a default policy blocking `pull_request_target`
-  in public repositories; verify the effective event policy and establish a
-  safe trusted trigger before relying on it. An automation that cannot prove
-  these invariants stays disabled.
+  enabling it. Privileged auto-merge and Dependabot handling run from `main`
+  on CI `workflow_run` completion, relevant `issue_comment` events and a
+  schedule; no PR code or workflow-run artifacts are consumed. Fork-associated
+  PRs are resolved from the run head SHA when the event omits its PR list, then
+  revalidated through the live API. Keep iteration-2 plan-scope and privacy
+  checks on `workflow_run`, `issue_comment` or `schedule`; never restore
+  `pull_request_target`. An automation that cannot prove these invariants
+  stays disabled.
 - Release work must not sign or publish until credentials, environment
   protections and a verified release process exist. Never give PR code access
   to signing credentials. TestFlight batching and rollback need a durable,

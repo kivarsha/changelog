@@ -1,57 +1,83 @@
 name: Enable native auto-merge
 on:
-  pull_request_target: # zizmor: ignore[dangerous-triggers]
-    types: [opened, reopened, ready_for_review, synchronize, labeled, unlabeled]
+  workflow_run: # zizmor: ignore[dangerous-triggers]
+    workflows: [CI]
+    types: [completed]
+  schedule:
+    - cron: "*/15 * * * *"
 
 permissions: {}
 
 jobs:
   enable:
-    if: >-
-      github.event.pull_request.base.ref == 'main' &&
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      !github.event.pull_request.draft &&
-      (contains(fromJSON(vars.FACTORY_ALLOWED_AUTHORS || '["kivarsha"]'), github.event.pull_request.user.login) ||
-       (github.event.pull_request.user.type == 'Bot' &&
-        (github.event.pull_request.user.id == 198982749 ||
-         github.event.pull_request.user.id == 49699333)))
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: write
       pull-requests: write
     steps:
-      - name: Enable native auto-merge
+      - name: Reconcile native auto-merge
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          EVENT_ACTION: ${{ github.event.action }}
+          EVENT_NAME: ${{ github.event_name }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
           ALLOWED_AUTHORS: ${{ vars.FACTORY_ALLOWED_AUTHORS || '["kivarsha"]' }}
         run: |
           set -euo pipefail
-          if [[ "$EVENT_ACTION" == synchronize || "$EVENT_ACTION" == labeled || "$EVENT_ACTION" == unlabeled ]] &&
-             [ "$(gh pr view "$PR_NUMBER" --json autoMergeRequest --jq '.autoMergeRequest != null')" = true ]; then
-            gh pr merge "$PR_NUMBER" --disable-auto
-          fi
-          pull="$(gh api "repos/$GH_REPO/pulls/$PR_NUMBER")"
-          eligible="$(jq -r --arg repo "$GH_REPO" --argjson allowed "$ALLOWED_AUTHORS" '
-            . as $pr | ([.labels[].name]) as $labels |
-            .state == "open" and .base.ref == "main" and .head.repo.full_name == $repo and
-            .draft == false and ($labels | index("factory:halt") == null) and
-            (if $pr.user.id == 49699333 then
-              ($labels | index("factory:dependabot-ready") != null and
-               index("factory:major-pending") == null and index("needs:decision") == null)
-             else
-              (($allowed | index($pr.user.login)) != null or
-               ($pr.user.type == "Bot" and $pr.user.id == 198982749))
-             end)
-          ' <<<"$pull")"
-          if [ "$eligible" != true ]; then
-            if [ "$(jq -r '.user.id' <<<"$pull")" = 49699333 ]; then
-              exit 0
+          case "$EVENT_NAME" in
+            workflow_run)
+              [[ "$RUN_SHA" =~ ^[0-9a-f]{40}$ ]]
+              numbers="$(jq -r '.workflow_run.pull_requests[]?.number // empty' "$GITHUB_EVENT_PATH" | sort -nu)"
+              if [ -z "$numbers" ]; then
+                numbers="$(gh api --paginate "repos/$GH_REPO/commits/$RUN_SHA/pulls" --jq '.[].number' | sort -nu)"
+              fi
+              ;;
+            schedule)
+              numbers="$(gh api --paginate "repos/$GH_REPO/pulls?state=open&base=main&per_page=100" --jq '.[].number')"
+              ;;
+            *)
+              echo "::error::Unsupported trigger."
+              exit 1
+              ;;
+          esac
+
+          while IFS= read -r number; do
+            [ -n "$number" ] || continue
+            [[ "$number" =~ ^[1-9][0-9]*$ ]]
+            pull="$(gh api "repos/$GH_REPO/pulls/$number")"
+            if [ "$(jq -r '.state == "open" and .base.ref == "main"' <<<"$pull")" != true ]; then
+              continue
             fi
-            echo "::error::Pull request is not eligible for native auto-merge."
-            exit 1
-          fi
-          gh pr merge "$PR_NUMBER" --auto --merge
+            if [ "$EVENT_NAME" = workflow_run ] &&
+               [ "$(jq -r '.head.sha' <<<"$pull")" != "$RUN_SHA" ]; then
+              echo "PR #$number has advanced beyond this CI run; skipping."
+              continue
+            fi
+            auto_requested="$(jq -r '.auto_merge != null' <<<"$pull")"
+            if [ "$EVENT_NAME" = workflow_run ] && [ "$auto_requested" = true ]; then
+              gh pr merge "$number" --repo "$GH_REPO" --disable-auto
+              auto_requested=false
+            fi
+            eligible="$(jq -r --arg repo "$GH_REPO" --argjson allowed "$ALLOWED_AUTHORS" '
+              . as $pr | ([.labels[].name]) as $labels |
+              .head.repo.full_name == $repo and .draft == false and
+              ($labels | index("factory:halt") == null) and
+              (if $pr.user.id == 49699333 then
+                ($labels | index("factory:dependabot-ready") != null and
+                 index("factory:major-pending") == null and index("needs:decision") == null)
+               else
+                (($allowed | index($pr.user.login)) != null or
+                 ($pr.user.type == "Bot" and $pr.user.id == 198982749))
+               end)
+            ' <<<"$pull")"
+            if [ "$eligible" = true ]; then
+              if [ "$EVENT_NAME" != workflow_run ] || [ "$RUN_CONCLUSION" = success ]; then
+                gh pr merge "$number" --repo "$GH_REPO" --auto --merge
+              fi
+            elif [ "$auto_requested" = true ]; then
+              gh pr merge "$number" --repo "$GH_REPO" --disable-auto
+            fi
+          done <<<"$numbers"
