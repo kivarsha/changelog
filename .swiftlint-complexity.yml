@@ -1,0 +1,5 @@
+excluded:
+  - Packages/Core/.build
+
+only_rules:
+  - cyclomatic_complexity

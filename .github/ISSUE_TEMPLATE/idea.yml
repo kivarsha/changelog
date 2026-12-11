@@ -1,0 +1,24 @@
+name: Idea or feature
+description: Propose a product or factory change using synthetic details only.
+body:
+  - type: markdown
+    attributes:
+      value: Everything here is public; never include personal details.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Desired outcome
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+    validations:
+      required: true

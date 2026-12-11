@@ -1,0 +1,42 @@
+name: Changelog
+options:
+  deploymentTarget:
+    iOS: "26.0"
+packages:
+  Core:
+    path: Packages/Core
+targets:
+  Changelog:
+    type: application
+    platform: iOS
+    sources:
+      - App
+    dependencies:
+      - package: Core
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.kivarsha.changelog
+        PRODUCT_NAME: Changelog
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "6.0"
+  CoreAppTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - Packages/Core/Tests/CoreTests
+    dependencies:
+      - package: Core
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.kivarsha.changelog.coretests
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "6.0"
+schemes:
+  Changelog:
+    build:
+      targets:
+        Changelog: all
+        CoreAppTests: [test]
+    test:
+      targets:
+        - CoreAppTests

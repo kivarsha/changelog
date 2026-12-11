@@ -1,0 +1,26 @@
+name: Copilot Setup Steps
+on:
+  workflow_dispatch:
+  push:
+
+permissions: {}
+
+jobs:
+  copilot-setup-steps:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: swift-actions/setup-swift@364295d9c23900ce04d4e5cc708387921b4e50f9
+        with:
+          swift-version: "6.2.3"
+      - name: Install pinned lint tools
+        run: |
+          bash scripts/install-ci-tools.sh "$RUNNER_TEMP/ci-tools"
+          echo "$RUNNER_TEMP/ci-tools" >> "$GITHUB_PATH"
+          runtime_lib="$(swiftc -print-target-info | jq -r '.paths.runtimeLibraryPaths[0]')"
+          echo "LINUX_SOURCEKIT_LIB_PATH=$runtime_lib/../../libsourcekitdInProc.so" >> "$GITHUB_ENV"
