@@ -35,8 +35,28 @@ jobs:
       - name: Scan without executing PR source
         run: |
           gitleaks git --no-banner --redact=100 --log-level error
-          actionlint
+          mapfile -t workflows < <(git ls-files '.github/workflows/*.yml' ':(exclude).github/workflows/factory-planner.lock.yml')
+          actionlint "${workflows[@]}"
+          # actionlint 1.7.12 predates these GitHub Actions context and job keys.
+          actionlint \
+            -ignore 'property "workflow_(ref|sha)" is not defined' \
+            -ignore 'unexpected key "cache-mode" for "job" section' \
+            -ignore 'unexpected key "queue" for "concurrency" section' \
+            .github/workflows/factory-planner.lock.yml
           zizmor --offline .github/workflows
+      - name: Verify the planner lock
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/gh-aw" \
+            https://github.com/github/gh-aw/releases/download/v1.4.8/linux-amd64
+          echo '706ecc3eb412d19e0fa4059c87bf8e18c945e61d1e599792697e76886a567826  '"$RUNNER_TEMP/gh-aw" | sha256sum -c
+          chmod +x "$RUNNER_TEMP/gh-aw"
+          "$RUNNER_TEMP/gh-aw" compile factory-planner \
+            --action-tag 8320375318b28229673a6b518c5208d774f7f30c \
+            --no-check-update --no-logo --actionlint=false --zizmor=false
+          # gh-aw may append the same SHA as an inline comment depending on its cache.
+          sed -i 's|github/gh-aw/actions/setup@8320375318b28229673a6b518c5208d774f7f30c # 8320375318b28229673a6b518c5208d774f7f30c|github/gh-aw/actions/setup@8320375318b28229673a6b518c5208d774f7f30c|g' \
+            .github/workflows/factory-planner.lock.yml
+          git diff --exit-code -- .github/workflows/factory-planner.lock.yml
 
   ci-core:
     name: ci-core

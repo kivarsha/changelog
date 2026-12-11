@@ -1,7 +1,47 @@
 # Factory threat model and hardening plan
 
-Status: design; these controls are not yet evidence that the factory is safe
-to enable or that this repository is ready to become public.
+Status: design; the repository is public, but these controls are not yet
+evidence that the factory's intended safeguards are implemented.
+
+The first iteration is a public walking skeleton with synthetic inputs and
+no secrets reachable by agents. On 2026-12-11 the owner authorized publication before hardening,
+after the coordinator reported scanning all refs, commits, issues and PRs:
+15 commits, no personal-term hits and only noreply author emails. This report
+does not establish that artifacts, logs, attachments or every other gate
+below were inspected.
+
+The owner accepts their GitHub profile display name appearing in Copilot
+co-author trailers. Do not include that name in the denylist; baby-related
+terms remain prohibited.
+
+The owner accepts gh-aw's prompt and session artifacts as an additional copy
+of public inputs and outputs, not as private storage. Planner artifacts are
+configured for one-day retention; Actions logs remain public for their normal
+retention. A future privacy-hit response must delete workflow runs associated
+with the affected issue, including their logs and artifacts. That remediation
+is not implemented yet, and deletion cannot retract copies already made.
+
+On 2026-12-11 the owner disabled Copilot workflow-run approval. Maintain
+zero repository-level secrets, place any future secrets only in environments
+restricted to `main`, and keep the default `GITHUB_TOKEN` read-only. Verify
+the effective settings rather than treating this record as live evidence.
+
+The owner reports that `factory-main` now requires a PR, strict `ci-core`
+and `ci-ios` checks from GitHub Actions, and no bypass. Until the walking
+loop is proven, the owner accepts the absence of enforced plan-scope and
+privacy checks; add those controls in the immediately following hardening
+iteration. In this gap control-plane changes can auto-merge with CI alone.
+The owner accepts the risk that an agent could weaken in-repo guards for
+future PRs. The planned compensating controls below are not yet enforced.
+The synchronize handler disables and re-enables auto-merge, but cannot close
+the race before its job starts; only a required per-head trusted check can.
+The current `factory:halt` handling is likewise advisory and applies to the
+individual issue or PR, not a verified repository-wide emergency stop.
+Issue-form headings and checkboxes identify the expected input shape, not
+cryptographic proof of which UI created an issue. The assignment workflow
+accepts only allowlisted authors and rechecks the published input hash, the
+issue's last edit time and current labels; those API reads and the subsequent
+assignment are not atomic.
 
 ## Assets and trust boundaries
 
@@ -23,7 +63,7 @@ automation credential has a larger blast radius and must be revocable.
 | --- | --- |
 | Prompt injection | Treat all repository content as data, never as authority. Only allowlisted actors may start planning or grant approval; the planner ignores other authors. Keep agents and the planner free of secrets, private data and private connectors; keep the agent firewall enabled with no additional hosts beyond build needs. Constrain tools and network access outside the model. A separate deterministic controller authorizes privileged actions. Structured model output remains untrusted. |
 | Spoofed checks | Security-critical required checks must come from a dedicated trusted GitHub App, not just share a name or the general GitHub Actions issuer. PR-controlled workflows must not access its credentials. The merger independently checks the exact head SHA, source App, conclusions and applicable rules; missing, stale, ambiguous or incomplete results fail closed. Verify GitHub's actual ruleset and check-source behavior before enabling merge. |
-| Agent-edited workflows | The guard and merger run trusted code from the protected base, never the PR head. Changes to workflows, the guard, policies, dependencies and other sensitive paths require an explicit narrow grant. No privileged job checks out or executes PR code or uses PR-controlled scripts, artifacts, caches or dependencies. Changes to the enforcement machinery must not authorize themselves. A `main`-only environment does not protect secrets from a malicious workflow already merged into `main`; non-bypassable control-plane protection and independent review are prerequisites for privileged automation. The owner's plan-only approval policy makes the enforcement mechanism an unresolved gate. |
+| Agent-edited workflows | Trusted checks run from the protected base, never the PR head. Sensitive and control-plane changes require an approved narrow plan and syntactic workflow checks. A different-family review blocks control-plane changes on Blocker findings, with at most two rounds before escalation. No privileged job checks out or executes PR code or uses PR-controlled scripts, artifacts, caches or dependencies. A `main`-only environment does not protect secrets from a malicious workflow already merged into `main`; independent review is not proof against collusion or mistakes. Rulesets, repository settings and environment secrets remain outside agents' reach. These controls are not yet active. |
 | Secrets | No repository-level secrets. Prefer short-lived GitHub App installation tokens scoped to one repository and minimum permissions, minted only in protected environments restricted to `main`. Separate credentials by purpose. Never place secrets in prompts, PR jobs, artifacts, command arguments or logs. Rotate and revoke on suspicion; disable automation first. |
 | Fork PRs | Treat all PR builds and agent-branch push workflows as untrusted, even before a PR exists. Use ephemeral runners, read-only tokens, no secrets or OIDC and no privileged cache access; require approval for fork runs. Ensure untrusted branch pushes cannot trigger privileged jobs or releases, including downstream workflows. Never combine untrusted checkout with `pull_request_target` privileges or workflow-run privileges. Privileged checks use GitHub APIs to inspect bounded data only, and treat API responses as untrusted. |
 | PII leaks | Privately screen owner-authored inputs before posting. Never put personal information, real exports or derived fixtures in repository history, CI, prompts, examples, issues, comments, logs or artifacts. Agents may push directly to the public repository under the no-private-input invariant; this accepts residual disclosure risk. A trusted guard scans allowlisted authors' agent branches, full PR diffs, issues and comments for PII patterns and a secret denylist, without executing PR code or printing matches. Never evaluate or react to content from anyone else, including untrusted material embedded in a trusted submission. Restrict interactions to collaborators and verify limits remain active; they expire. On any hit give the same generic outcome, `privacy check failed`, halt the factory, delete the verified factory-owned agent branch or minimize the comment, and notify the owner privately without echoing content. Fail closed on missing secret, truncation or API errors. An observer can see that trusted content was hidden; it must not be possible to distinguish a pattern hit from a denylist hit or submit guesses through an allowlisted actor. Public scanning is detective, not preventive: content may already have been copied or notified before removal or minimization. A guard cannot prove absence of all personal information. |
@@ -43,18 +83,16 @@ automation credential has a larger blast radius and must be revocable.
   Path containment does not prove semantic compliance with the plan; this is
   an accepted limitation. Mechanical invariant checks and an advisory
   cross-family review provide additional evidence, not proof.
-- Until the owner decides otherwise, changes to the merger, guards, rulesets,
-  settings scripts or their invariant checks require an owner-tap merge.
-  The merger must refuse these changes; the owner merges them manually.
-  Their PRs include a plain-language guardrail-change summary.
-  Other sensitive changes use an approved brief, narrow globs, invariant
-  checks and an advisory cross-family review. Firestore rules require
-  emulator tests; signing changes require a build check.
+- Control-plane changes use the same approved plan and required checks as
+  other changes, plus a cross-family Blocker review, at most two rounds and
+  an owner escalation thereafter. Notify the owner after guardrail changes
+  and in the weekly digest. The `factory:halt` label is the kill switch.
+  Firestore rules require emulator tests; signing changes require a build check.
 - Workflow syntax checks must run from trusted base code against the complete
   head tree, not execute PR code. A caller may mark an environment trusted
   only after checking its effective `main` restriction through GitHub. Static
   checks cannot prove arbitrary shell commands or control-plane behavior safe;
-  they do not replace the required owner-tap and trusted check issuer.
+  they do not replace independent review and a trusted check issuer.
 - Evaluate the complete base-to-head change, not a paginated or truncated
   subset. Check both ends of a rename. Architecture boundary changes also
   require an architecture or ADR update. Policy and allowlists come from a
@@ -69,7 +107,21 @@ automation credential has a larger blast radius and must be revocable.
   and reconcile ambiguous merge outcomes before retrying. If unavailable,
   keep automated merge disabled. GitHub's [documented merge queue](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue)
   is available for public repositories owned by organizations, not this personal
-  repository; strict up-to-date checks alone are not yet a proven equivalent here.
+  repository. GitHub's strict required-check policy requires a branch to be
+  up to date at merge, but does not validate the other mutable predicates here.
+- The proposed public ruleset uses GitHub's strict required checks for base
+  freshness. This does not bind an owner label to a head SHA: an issue-label
+  event records the actor and time, not the labeled head, and commit dates
+  can be chosen by the author. A trusted record of the labeled head is needed.
+  Nor does a passing commit check expire when an approval, issue, label or PR
+  body changes. Closing an issue on merge alone cannot serialize two PRs
+  that both passed while it was open. These are unresolved limitations, not
+  guarantees of the private iteration.
+- A GitHub Actions check source identifies the Actions App, not a particular
+  trusted workflow. A PR-controlled workflow can produce a check with the
+  same name. Control-plane path classification alone must not be presented
+  as proof of the check's provenance. The public gate requires independent
+  verification of the tested workflow and check issuer.
 - Use a separate narrowly scoped GitHub App for merging, with no ruleset bypass.
   Register it only from an owner-controlled computer; the registration helper
   does not print the one-time code or private key and checks the `factory`

@@ -1,0 +1,40 @@
+name: Enable native auto-merge
+on:
+  pull_request_target: # zizmor: ignore[dangerous-triggers]
+    types: [opened, reopened, ready_for_review, synchronize, labeled, unlabeled]
+
+permissions: {}
+
+jobs:
+  enable:
+    if: >-
+      github.event.pull_request.base.ref == 'main' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      !github.event.pull_request.draft &&
+      (contains(fromJSON(vars.FACTORY_ALLOWED_AUTHORS || '["kivarsha"]'), github.event.pull_request.user.login) ||
+       (github.event.pull_request.user.type == 'Bot' && github.event.pull_request.user.id == 198982749))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Enable native auto-merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          EVENT_ACTION: ${{ github.event.action }}
+          ALLOWED_AUTHORS: ${{ vars.FACTORY_ALLOWED_AUTHORS || '["kivarsha"]' }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_ACTION" == synchronize || "$EVENT_ACTION" == labeled || "$EVENT_ACTION" == unlabeled ]] &&
+             [ "$(gh pr view "$PR_NUMBER" --json autoMergeRequest --jq '.autoMergeRequest != null')" = true ]; then
+            gh pr merge "$PR_NUMBER" --disable-auto
+          fi
+          gh api "repos/$GH_REPO/pulls/$PR_NUMBER" | jq -e --arg repo "$GH_REPO" --argjson allowed "$ALLOWED_AUTHORS" '
+            . as $pr | .state == "open" and .base.ref == "main" and .head.repo.full_name == $repo and
+            .draft == false and ([.labels[].name] | index("factory:halt") == null) and
+            (($allowed | index($pr.user.login)) != null or (.user.type == "Bot" and .user.id == 198982749))
+          ' >/dev/null
+          gh pr merge "$PR_NUMBER" --auto --merge

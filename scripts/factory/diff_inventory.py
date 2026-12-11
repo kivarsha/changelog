@@ -9,7 +9,7 @@ import sys
 
 _SHA = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
 _CONTROL = (
-    ".github/workflows/*",
+    ".github/*",
     ".github/factory*",
     ".github/github-app*",
     ".github/actionlint.yaml",
@@ -29,6 +29,12 @@ _CONTROL = (
     "scripts/install-ci-tools.sh",
     "scripts/repo-settings/*",
     "tests/test_diff_inventory.py",
+    "tests/test_canary_probe.py",
+    "tests/test_auto_merge_workflow.py",
+    "tests/test_decisions.py",
+    "tests/test_factory_assignment.py",
+    "tests/test_grant.py",
+    "tests/test_planner.py",
     "tests/test_privacy.py",
     "tests/test_register_merge_app.py",
     "tests/test_repo_settings.py",
@@ -125,7 +131,7 @@ def classify(changes):
         for status, path in changes
     )
     return {
-        "owner_tap": control,
+        "control_plane": control,
         "sensitive": sensitive or control or boundary,
         "architecture_update_required": boundary and not documented,
     }

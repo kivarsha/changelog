@@ -3,7 +3,7 @@ set -euo pipefail
 
 api=repos/kivarsha/changelog
 echo "Expected: Wiki and Discussions disabled; visibility remains an owner decision."
-gh api "$api" --jq '{private, has_wiki, has_discussions, security_and_analysis}'
+gh api "$api" --jq '{private, has_wiki, has_discussions, allow_auto_merge, security_and_analysis}'
 echo "Expected: Actions enabled and full-SHA action pinning required."
 gh api "$api/actions/permissions"
 echo "Expected: read-only default token; Actions cannot approve PRs."
@@ -15,12 +15,12 @@ gh api "$api/actions/secrets" --jq '{total_count}'
 echo "Expected: factory environment restricted to main; confirm enforcement on the current plan."
 gh api "$api/environments/factory" --jq '{name, deployment_branch_policy}'
 gh api --paginate "$api/environments/factory/deployment-branch-policies" --jq '{branch_policies}'
-echo "Expected: Copilot workflow approval enabled until PR jobs are proven secretless."
+echo "Expected: Copilot workflow approval disabled; agent PR jobs have no secrets and firewall remains on."
 gh api "$api/copilot/cloud-agent/configuration" \
   --jq '{require_actions_workflow_approval, is_firewall_enabled}'
-echo "Expected after public flip: collaborators-only interactions (temporary)."
+echo "Expected: collaborators-only interactions, six-month limit expiring 2027-06-11 unless renewed."
 gh api "$api/interaction-limits"
-echo "Expected after rules phase: active factory-main, no bypass, four source-pinned checks."
+echo "Expected after rules phase: active factory-main, no bypass, strict checks; CI from Actions, factory checks from the factory App."
 ruleset="$(gh api --paginate "$api/rulesets" --jq '.[] | select(.name == "factory-main") | .id')"
 if [[ -n "$ruleset" && "$ruleset" != *$'\n'* ]]; then
   gh api "$api/rulesets/$ruleset" --jq '{id, name, enforcement, bypass_actors, conditions, rules}'

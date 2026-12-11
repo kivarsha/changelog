@@ -1,55 +1,89 @@
 # Owner setup checklist
 
-Do not post personal details, credentials or denylist contents in issues,
-comments, logs or chat. Do not make the repository public until the separate
-privacy gate is complete.
+The repository is public. Use synthetic inputs only; never put personal data,
+credentials or denylist contents in repository content, logs or chat.
 
-1. In GitHub account settings, open **Billing and licensing** and **Budgets
-   and alerts**. Add a monthly Actions budget of $50 and verify that the
-   budget stops usage at the limit. Check Copilot and other AI usage separately.
-2. After reviewing the settings scripts and the exact revision, run
-   `bash scripts/repo-settings/apply.sh prepare` with owner credentials.
-   Review the output of `bash scripts/repo-settings/verify.sh`.
-   Keep Copilot workflow-run approval enabled for now, and review each diff
-   before re-running an agent-triggered workflow.
-3. In repository **Settings > Copilot > Copilot in the cloud**, verify the
-   firewall is enabled and no additional hosts are allowed beyond build needs.
-   Ensure the agent has no private inputs or repository/environment secrets.
-   Verify actual commit authors and trailers from a private test before
+## Walking skeleton
+
+1. After reviewing this revision, the coordinator runs
+   `bash scripts/repo-settings/apply.sh prepare` with owner credentials, then
+   `bash scripts/repo-settings/verify.sh`. In **Settings > Environments >
+   factory**, verify that deployment branches allow only `main`. Investigate
+   any verification failures. No repository-level secrets are permitted.
+2. Verify **Settings > Copilot > Copilot in the cloud** has the firewall on,
+   with no extra hosts except those needed for builds. Verify agents have no
+   access to environment secrets or private inputs. Workflow-run approval
+   was disabled by the owner on 2026-12-11.
+3. Before adding real tokens, set `COPILOT_GITHUB_TOKEN` and
+   `GH_AW_AGENT_TOKEN` in the `factory` environment to two distinct random
+   synthetic values, each `FACTORY_CANARY_` followed by exactly 64 lowercase
+   hexadecimal characters. Never reuse either value as a credential. Run the
+   **Synthetic factory isolation canary** workflow on `main`; it checks
+   selected sandbox paths and attempts a connection to a local sink, without
+   printing the values. Then dispatch it on a non-main ref and verify the
+   environment policy denies the job. Inspect the run and its outputs for
+   accidental exposure without repeating canary values.
+4. The canary is a bounded surrogate, not a model run or proof that all
+   reachable paths are clear. After the synthetic test passes and the planner
+   setup is independently reviewed, replace only `COPILOT_GITHUB_TOKEN` with
+   the real inference token for a live planner test. Keep
+   `GH_AW_AGENT_TOKEN` synthetic until the live isolation review is complete.
+5. To create the inference token, open
+   [fine-grained personal access tokens](https://github.com/settings/personal-access-tokens)
+   on the phone and select **Generate new token**. Select the owner's account
+   and only `changelog`. Under **Account permissions**, set **Copilot Requests**
+   to **Read-only**; grant no additional repository permissions. Choose an
+   expiration, generate and copy it.
+6. On the repository page, open **Settings > Environments > factory >
+   Environment secrets** and replace `COPILOT_GITHUB_TOKEN` with the inference
+   token. Do not use repository secrets. Never send the
+   token in chat or paste it into an issue.
+7. Set the Actions repository variable `FACTORY_PLANNER_ENABLED` to `true`;
+   leave `FACTORY_ASSIGN_ENABLED` unset. Submit a synthetic idea and inspect
+   the live planner run while the assignment token remains a canary. The
+   default author allowlist is `kivarsha`. Confirm the owner receives a phone
+   notification for a synthetic decision brief.
+8. After the live isolation review, create the separate assignment token with
+   **Only select repositories** and `changelog`. Set repository permissions
+   **Actions**, **Contents**, **Issues** and **Pull requests** to **Read and
+   write**; **Metadata** is automatically **Read-only**. Replace
+   `GH_AW_AGENT_TOKEN` in the same environment. Record expirations privately
+   and renew both tokens before they expire.
+   Then set `FACTORY_ASSIGN_ENABLED` to `true` and add a comment to the
+   synthetic idea as the owner to trigger assignment.
+9. Verify **Enable automations** is available for Agent Merge and test that
+   it can repair failed CI on a same-repository PR. Agent Merge does not
+   merge PRs. Verify commit authors and trailers on a synthetic test before
    relying on public agent commits; a profile display name can be personal.
-   For red-CI repair, verify **Enable automations** is available and enabled,
-   then verify Agent Merge can watch a same-repository PR. Agent Merge does
-   not merge PRs; its fixes still require the factory's checks.
-4. In repository **Settings > Environments**, verify the `factory`
-   environment's deployment policy permits only the `main` branch and is
-   effective on the current GitHub plan. Do not add secrets until the trusted
-   jobs and their isolation have been reviewed.
-5. After the public flip in step 8, the trusted merger is implemented, and
-   the environment restriction is independently verified, review and run
-   `python3 scripts/repo-settings/register_merge_app.py` on your own trusted
-   computer with Python and the GitHub CLI signed in using owner credentials.
-   Do not share its local URL. Open it and follow GitHub's registration and
-   installation screens; install only on this repository. The helper sends the
-   key directly to the `factory` environment without displaying it. The
-   registration flow has not yet been verified end to end with GitHub.
-6. If the chosen planner needs a personal Copilot token, create a fine-grained
-   token with only the documented Copilot Requests permission. Store it only
-   where the reviewed planner isolates it from agents and PR code. Do not
-   create or enter it until that mechanism has been verified.
-7. Set the private-term denylist only in the reviewed trusted privacy
-   environment or service. Never show, print, commit or send its value.
-   The privacy guard and its secret input are not implemented yet.
-8. After the owner authorizes a public flip, run
-   `bash scripts/repo-settings/apply.sh public`.
-   Verify secret scanning, push protection, Dependabot alerts, CodeQL and
-   private vulnerability reporting. Verify collaborators-only interaction
-   limits and renew them before expiration. Recheck protections after the flip.
-9. After trusted check issuers exist and their behavior is verified, review
-   and apply the `rules` phase with the verified App IDs, then inspect every
-   required check, issuer and no-bypass rule. Do not enable automatic merging
-   until all security gates and the loop test pass.
-10. Only after PR jobs are proven secretless, return to **Settings > Copilot >
-    Copilot in the cloud > Policies** and disable **Require approval for
-    workflow runs**. This last step is manual and separate.
+10. In **Billing and licensing > Budgets and alerts**, set a $50 monthly
+   Actions budget and verify whether it stops usage at the limit. Monitor
+   Copilot and other AI usage separately.
 
-Signing credentials, App Store Connect and TestFlight setup belong to Phase 1B.
+The planner, credential isolation and automatic assignment are not yet
+verified. Do not use real tokens before the staged checks above.
+Fine-grained token requirements are documented for
+[assignment](https://github.github.com/gh-aw/reference/copilot-cloud-agent/#authentication)
+and [inference](https://github.github.com/gh-aw/reference/auth/#copilot_github_token).
+
+## Later hardening
+
+1. Keep interaction limits at collaborators only and renew before expiration.
+   Verify secret scanning, push protection, Dependabot alerts, CodeQL and
+   private vulnerability reporting.
+2. After the trusted check issuer and its environment restriction are
+   independently verified, review and run
+   `python3 scripts/repo-settings/register_merge_app.py --headless` on a
+   trusted computer with owner credentials. Share its one-time form URL
+   privately with the owner, who can paste it into the phone browser and
+   complete registration. Transfer the returned URL securely, never in chat
+   or logs, and paste it at the hidden terminal prompt. Install the App only
+   on this repository. The helper sends the key directly to the `factory`
+   environment. The phone and GitHub registration flow is not yet verified.
+3. Set the private-term denylist only in a reviewed trusted privacy job or
+   service. Never show, print, commit or send its value. The guard is not
+   implemented yet.
+4. After the walking loop works and the checks are implemented, review and
+   apply the `rules` phase with the verified factory App ID. Verify strict
+   mode, every check issuer and the no-bypass rule.
+
+Signing credentials, App Store Connect and TestFlight setup follow hardening.

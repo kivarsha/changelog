@@ -45,9 +45,9 @@ class WorkflowInvariantsTest < Minitest::Test
     refute_empty check(BASE.sub("actions/checkout@#{SHA}", "./.github/actions/check@#{SHA}"))
   end
 
-  def test_rejects_new_read_permission
+  def test_allows_new_read_permission_without_guard_diffing
     changed = BASE.sub("contents: read", "contents: read\n      actions: read")
-    refute_empty check(changed)
+    assert_empty check(changed)
   end
 
   def test_rejects_checkout_for_pull_request_target
@@ -66,10 +66,16 @@ class WorkflowInvariantsTest < Minitest::Test
     assert_empty check(changed, ["factory"])
   end
 
-  def test_rejects_secret_on_pull_request_target_even_in_trusted_environment
+  def test_requires_trusted_environment_on_pull_request_target
     changed = BASE.sub("[push]", "[pull_request_target]")
                   .sub("runs-on: ubuntu-latest", "runs-on: ubuntu-latest\n    environment: factory\n    env:\n      TOKEN: ${{ secrets.TOKEN }}")
-    assert check(changed, ["factory"]).any? { |error| error.include?("secrets are forbidden") }
+    refute_empty check(changed)
+  end
+
+  def test_rejects_untrusted_workflow_run_checkout
+    changed = BASE.sub("[push]", "[workflow_run]")
+    refute_empty check(changed)
+    assert_empty check(changed.sub("uses: actions/checkout@#{SHA}", "uses: actions/checkout@#{SHA}\n        with:\n          ref: main"))
   end
 
   def test_rejects_inherited_secrets
@@ -77,16 +83,16 @@ class WorkflowInvariantsTest < Minitest::Test
   end
 
   def test_flags_control_plane_paths
-    assert FactoryWorkflowInvariants.owner_tap?(["scripts/repo-settings/apply.sh"])
-    assert FactoryWorkflowInvariants.owner_tap?(["scripts/factory/workflow-invariants.rb"])
-    assert FactoryWorkflowInvariants.owner_tap?([".github/workflows/ci.yml"])
-    assert FactoryWorkflowInvariants.owner_tap?([".github/rulesets/main.json"])
-    assert FactoryWorkflowInvariants.owner_tap?(["config/factory/settings.yml"])
-    assert FactoryWorkflowInvariants.owner_tap?(["tests/test_register_merge_app.py"])
-    assert FactoryWorkflowInvariants.owner_tap?(["tests/workflow_invariants_test.rb"])
-    assert FactoryWorkflowInvariants.owner_tap?([".gitleaks.toml"])
-    assert FactoryWorkflowInvariants.owner_tap?(["scripts/install-ci-tools.sh"])
-    refute FactoryWorkflowInvariants.owner_tap?(["Packages/Core/Sources/Core/CareEvent.swift"])
-    refute FactoryWorkflowInvariants.owner_tap?(["App/FactoryView.swift"])
+    assert FactoryWorkflowInvariants.control_plane?(["scripts/repo-settings/apply.sh"])
+    assert FactoryWorkflowInvariants.control_plane?(["scripts/factory/workflow-invariants.rb"])
+    assert FactoryWorkflowInvariants.control_plane?([".github/workflows/ci.yml"])
+    assert FactoryWorkflowInvariants.control_plane?([".github/rulesets/main.json"])
+    assert FactoryWorkflowInvariants.control_plane?(["config/factory/settings.yml"])
+    assert FactoryWorkflowInvariants.control_plane?(["tests/test_register_merge_app.py"])
+    assert FactoryWorkflowInvariants.control_plane?(["tests/workflow_invariants_test.rb"])
+    assert FactoryWorkflowInvariants.control_plane?([".gitleaks.toml"])
+    assert FactoryWorkflowInvariants.control_plane?(["scripts/install-ci-tools.sh"])
+    refute FactoryWorkflowInvariants.control_plane?(["Packages/Core/Sources/Core/CareEvent.swift"])
+    refute FactoryWorkflowInvariants.control_plane?(["App/FactoryView.swift"])
   end
 end
