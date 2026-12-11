@@ -87,3 +87,16 @@ def parse_plan(raw: str) -> Plan:
     elif options or recommendation:
         raise InvalidPlan("invalid plan")
     return Plan(**lenses, risk=risk, decision_needed=needed, options=options, recommendation=recommendation)
+
+
+def parse_comment(body: str) -> Plan:
+    """Extract the one machine-readable plan from a published comment."""
+    if not isinstance(body, str) or body.count("<!-- factory-plan:v1 -->") != 1:
+        raise InvalidPlan("invalid plan")
+    for label in ("Architecture/simplicity", "Design/accessibility", "Security/privacy", "Test"):
+        if len(re.findall(rf"(?m)^- \[ \] {re.escape(label)}:", body)) != 1:
+            raise InvalidPlan("invalid plan")
+    blocks = re.findall(r"```json\s*\n(.*?)\n```", body, re.DOTALL)
+    if len(blocks) != 1:
+        raise InvalidPlan("invalid plan")
+    return parse_plan(blocks[0])

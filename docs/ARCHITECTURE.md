@@ -1,6 +1,6 @@
 Changelog is a native iPhone app with a dependency-free domain core.
 The planned backend is shared storage with a local journal and snapshot.
-The public factory starts with an unenforced walking skeleton.
+The public factory starts with a CI-gated walking skeleton.
 
 ## App containers
 
@@ -30,7 +30,8 @@ flowchart LR
 ```
 
 This is the intended process, not a claim that the entire loop works. The
-first iteration uses synthetic inputs and has no enforced merge gates.
+first iteration uses synthetic inputs and has strict CI checks but no
+enforced scope or privacy checks.
 
 ## Invariants
 
@@ -48,9 +49,9 @@ decides consequential options, not routine PRs. One-way doors need a
 cross-family council when verified tooling supports it.
 
 The walking skeleton aims to plan, implement, test, merge and produce
-an unsigned simulator build; it has no enforced merge gates. Its planner and
-merge step are not yet implemented. The simulator artifact is not a signed
-device build or a TestFlight release.
+an unsigned simulator build. Native auto-merge uses the factory App and the
+strict CI ruleset; the planner and end-to-end loop are not yet verified.
+The simulator artifact is not a signed device build or a TestFlight release.
 
 The later public factory requires strict checks, trusted scope/privacy gates,
 and an owner tap for control-plane changes. Those controls are not yet

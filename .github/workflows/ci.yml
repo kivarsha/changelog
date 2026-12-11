@@ -35,7 +35,14 @@ jobs:
       - name: Scan without executing PR source
         run: |
           gitleaks git --no-banner --redact=100 --log-level error
-          actionlint
+          mapfile -t workflows < <(git ls-files '.github/workflows/*.yml' ':(exclude).github/workflows/factory-planner.lock.yml')
+          actionlint "${workflows[@]}"
+          # actionlint 1.7.12 predates these GitHub Actions context and job keys.
+          actionlint \
+            -ignore 'property "workflow_(ref|sha)" is not defined' \
+            -ignore 'unexpected key "cache-mode" for "job" section' \
+            -ignore 'unexpected key "queue" for "concurrency" section' \
+            .github/workflows/factory-planner.lock.yml
           zizmor --offline .github/workflows
 
   ci-core:

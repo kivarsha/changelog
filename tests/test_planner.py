@@ -1,7 +1,8 @@
 import json
 import unittest
 
-from scripts.factory.planner import InvalidPlan, admitted, parse_plan
+from scripts.factory.planner import InvalidPlan, admitted, parse_comment, parse_plan
+from scripts.factory.planner_followup import published_plan
 
 
 def example():
@@ -61,6 +62,33 @@ class PlanTests(unittest.TestCase):
         for raw in ('{"risk":"low","risk":"high"}', "not json", "x" * 16385):
             with self.subTest(raw=raw[:30]), self.assertRaises(InvalidPlan):
                 parse_plan(raw)
+
+    def test_published_plan_requires_one_marker_and_one_json_block(self):
+        body = (
+            "<!-- factory-plan:v1 -->\n"
+            "- [ ] Architecture/simplicity: review\n"
+            "- [ ] Design/accessibility: review\n"
+            "- [ ] Security/privacy: review\n"
+            "- [ ] Test: review\n"
+            "```json\n" + json.dumps(example()) + "\n```"
+        )
+        self.assertFalse(parse_comment(body).decision_needed)
+        for invalid in (body.replace("factory-plan:v1", "other"), body + body):
+            with self.subTest(invalid=invalid), self.assertRaises(InvalidPlan):
+                parse_comment(invalid)
+
+        comment = {
+            "body": body, "user": {"id": 41898282}, "created_at": "time", "updated_at": "time",
+            "issue_url": "https://api.github.com/repos/kivarsha/changelog/issues/1",
+        }
+        self.assertFalse(published_plan(comment, 1).decision_needed)
+        for invalid in (
+            comment | {"user": {"id": 1}},
+            comment | {"updated_at": "later"},
+            comment | {"issue_url": "https://api.github.com/repos/kivarsha/changelog/issues/2"},
+        ):
+            with self.subTest(invalid=invalid), self.assertRaises(InvalidPlan):
+                published_plan(invalid, 1)
 
 
 if __name__ == "__main__":

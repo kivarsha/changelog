@@ -14,7 +14,10 @@ SPEC.loader.exec_module(inventory)
 
 class DiffInventoryTests(unittest.TestCase):
     def test_control_plane_always_needs_owner_tap(self):
-        for path in (".github/workflows/ci.yml", "scripts/factory/privacy.py", "scripts/repo-settings/apply.sh"):
+        for path in (
+            ".github/workflows/ci.yml", "scripts/factory/privacy.py", "scripts/repo-settings/apply.sh",
+            "tests/test_auto_merge_scope.py", "tests/test_planner.py",
+        ):
             with self.subTest(path=path):
                 result = inventory.classify([("D", path)])
                 self.assertTrue(result["owner_tap"])

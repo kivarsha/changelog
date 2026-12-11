@@ -10,8 +10,9 @@ shared storage are added.
 First build a walking skeleton using synthetic inputs and no secrets
 reachable by agents. It plans an idea, assigns the coding agent, runs CI,
 merges an eligible green change and produces an unsigned simulator artifact.
-The repository is already public by owner decision, but the intended rulesets
-are not yet installed; this iteration is not the final security boundary.
+The repository is already public by owner decision. A minimal ruleset requires
+strict CI checks, but scope and privacy checks are deferred until the loop
+works; this iteration is not the final security boundary.
 
 Next, complete the outstanding privacy and hardening checks and introduce the
 public ruleset. Use GitHub's strict checks and native auto-merge. The intended
@@ -25,6 +26,6 @@ Signing and TestFlight follow public hardening; shared backend work follows
 that.
 
 ## Consequences
-The planner, agent assignment, merge and red-CI repair are not yet
-working end to end. The public design still has unresolved check-provenance,
+The planner, agent assignment, merge and red-CI repair are not yet verified
+end to end. The public design still has unresolved check-provenance,
 head-binding and grant-consumption risks described in the threat model.

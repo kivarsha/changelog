@@ -1,0 +1,56 @@
+name: Enable native auto-merge
+on:
+  pull_request_target: # zizmor: ignore[dangerous-triggers]
+    types: [opened, reopened, ready_for_review, synchronize]
+
+permissions: {}
+
+jobs:
+  scope:
+    if: >-
+      github.event.pull_request.base.ref == 'main' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      !github.event.pull_request.draft &&
+      (contains(fromJSON(vars.FACTORY_ALLOWED_AUTHORS || '["kivarsha"]'), github.event.pull_request.user.login) ||
+       (github.event.pull_request.user.type == 'Bot' && github.event.pull_request.user.id == 198982749))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Check control-plane paths using main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
+        run: |
+          gh api -H 'Accept: application/vnd.github.raw+json' \
+            "repos/$GH_REPO/contents/scripts/factory/diff_inventory.py?ref=main" > "$RUNNER_TEMP/diff_inventory.py"
+          gh api -H 'Accept: application/vnd.github.raw+json' \
+            "repos/$GH_REPO/contents/scripts/factory/auto_merge_scope.py?ref=main" > "$RUNNER_TEMP/auto_merge_scope.py"
+          gh api --paginate --slurp "repos/$GH_REPO/pulls/$PR_NUMBER/files?per_page=100" > "$RUNNER_TEMP/pr-files.json"
+          python3 "$RUNNER_TEMP/auto_merge_scope.py" "$RUNNER_TEMP/pr-files.json" "$CHANGED_FILES"
+  enable:
+    needs: scope
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: factory
+    permissions: {}
+    steps:
+      - uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349
+        id: app-token
+        with:
+          app-id: ${{ vars.FACTORY_MERGE_APP_ID }}
+          private-key: ${{ secrets.FACTORY_MERGE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
+      - name: Enable native auto-merge
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: gh pr merge "$PR_NUMBER" --auto --merge

@@ -4,8 +4,7 @@ Status: design; the repository is public, but these controls are not yet
 evidence that the factory's intended safeguards are implemented.
 
 The first iteration is a public walking skeleton with synthetic inputs and
-no secrets reachable by agents. Its checks and merge policy are not enforced
-by rulesets. On 2026-12-11 the owner authorized publication before hardening,
+no secrets reachable by agents. On 2026-12-11 the owner authorized publication before hardening,
 after the coordinator reported scanning all refs, commits, issues and PRs:
 15 commits, no personal-term hits and only noreply author emails. This report
 does not establish that artifacts, logs, attachments or every other gate
@@ -15,6 +14,14 @@ On 2026-12-11 the owner disabled Copilot workflow-run approval. Maintain
 zero repository-level secrets, place any future secrets only in environments
 restricted to `main`, and keep the default `GITHUB_TOKEN` read-only. Verify
 the effective settings rather than treating this record as live evidence.
+
+The owner reports that `factory-main` now requires a PR, strict `ci-core`
+and `ci-ios` checks from GitHub Actions, and no bypass. Until the walking
+loop is proven, the owner accepts the absence of enforced plan-scope and
+privacy checks; add those controls in the immediately following hardening
+iteration. The auto-merge workflow's control-plane path filter is advisory
+until its result is bound to the current head by a required check: a later
+push can race it. Do not treat it as proof of owner-tap enforcement.
 
 ## Assets and trust boundaries
 

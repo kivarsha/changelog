@@ -83,6 +83,7 @@ class WorkflowInvariantsTest < Minitest::Test
     assert FactoryWorkflowInvariants.owner_tap?([".github/rulesets/main.json"])
     assert FactoryWorkflowInvariants.owner_tap?(["config/factory/settings.yml"])
     assert FactoryWorkflowInvariants.owner_tap?(["tests/test_register_merge_app.py"])
+    assert FactoryWorkflowInvariants.owner_tap?(["tests/test_auto_merge_scope.py"])
     assert FactoryWorkflowInvariants.owner_tap?(["tests/workflow_invariants_test.rb"])
     assert FactoryWorkflowInvariants.owner_tap?([".gitleaks.toml"])
     assert FactoryWorkflowInvariants.owner_tap?(["scripts/install-ci-tools.sh"])

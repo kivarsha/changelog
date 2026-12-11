@@ -37,7 +37,8 @@ elif endpoint == "repos/kivarsha/changelog":
 elif endpoint == "apps/github-actions":
     print("15368")
 elif endpoint.endswith("/rulesets"):
-    pass
+    if mode == "existing-rules":
+        print("123")
 else:
     raise SystemExit("unexpected fake API request: " + endpoint)
 """
@@ -111,6 +112,16 @@ class RepoSettingsTests(unittest.TestCase):
         )
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(any("POST" in call["args"] or "PUT" in call["args"] for call in calls))
+
+    def test_rules_update_existing_ruleset(self):
+        result, calls = self.run_apply("rules", "existing-rules", FACTORY_APP_ID="100")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        write = next(call for call in calls if "PUT" in call["args"])
+        self.assertIn("repos/kivarsha/changelog/rulesets/123", write["args"])
+        rules = json.loads(write["payload"])["rules"]
+        checks = next(rule for rule in rules if rule["type"] == "required_status_checks")
+        self.assertTrue(checks["parameters"]["strict_required_status_checks_policy"])
+        self.assertEqual(len(checks["parameters"]["required_status_checks"]), 4)
 
     def test_auto_merge_refuses_private_repo(self):
         result, calls = self.run_apply("auto-merge", "private")
