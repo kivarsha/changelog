@@ -151,6 +151,15 @@ jobs:
                   gh issue edit "$PR_NUMBER" --repo "$GH_REPO" --remove-label factory:dependabot-ready
                 fi
                 add_label "$PR_NUMBER" factory:major-pending
+                head_sha="$(jq -er '.head.sha | select(test("^[0-9a-f]{40}$"))' "$pull_file")"
+                marker="<!-- factory-dependabot-major:v1:$head_sha -->"
+                has_receipt="$(gh api --paginate --slurp "repos/$GH_REPO/issues/$PR_NUMBER/comments?per_page=100" |
+                  jq -r --arg marker "$marker" '
+                    any(.[][]; .user.id == 41898282 and .created_at == .updated_at and .body == $marker)
+                  ')"
+                if [ "$has_receipt" = false ]; then
+                  gh issue comment "$PR_NUMBER" --repo "$GH_REPO" --body "$marker"
+                fi
                 ;;
               firebase-major)
                 ensure_label needs:decision c26b00

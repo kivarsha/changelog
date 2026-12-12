@@ -10,7 +10,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github/workflows"
 ASSIGNMENT_JOBS = {
-    ("factory-assign.yml", "assign"): "bd0a41c874ad7532c37cbf4abd5e0cb9d20e26bd66db7a321ed2b51241d962ad",
+    ("factory-assign.yml", "assign"): "afa41388586a0a6ae502031a9590bd7261ef7ed951794b08632fb9f3f59b3d3d",
     ("factory-canary.yml", "hashes"): "9edec7411754eefc25a28586061b2ae929c90853f4c893929c33ef4044a7c384",
 }
 

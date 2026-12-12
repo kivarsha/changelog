@@ -75,6 +75,7 @@ class AssignmentWorkflowTests(unittest.TestCase):
                 "  *issues/8/comments?*) if [ -f \"$FIXTURE_ROOT/other-comments.json\" ]; then "
                 "read_fixture other-comments; else read_fixture comments; fi ;;\n"
                 "  *comments?*) read_fixture comments ;;\n"
+                "  *'issues?state=all'*) read_fixture queue ;;\n"
                 "  *'issues?state=open'*) read_fixture queue ;;\n"
                 "  *'pulls?state=open'*) read_fixture pulls ;;\n"
                 "  *'/files?'*) number=${4%/files*}; read_fixture \"files-${number##*/}\" ;;\n"
@@ -200,15 +201,27 @@ class AssignmentWorkflowTests(unittest.TestCase):
         linked["closedByPullRequestsReferences"]["nodes"][0]["createdAt"] = "2026-01-05T00:00:00Z"
         self.run_assignment(issue, comments, queue=queue, linked=linked, limit=2, expected_order=[])
 
+    def test_parking_an_issue_does_not_cancel_a_pending_assignment(self):
+        issue, comments = self.fixture()
+        waiting = self.queue_item(6, "factory:parked", assignees=[{"id": 198982749}])
+        self.run_assignment(issue, comments, queue=[waiting, self.queue_item(7)], limit=2, expected_order=[])
+
     def test_dependabot_major_uses_shared_gate_and_policy_model(self):
         issue, comments = self.fixture()
         queue = [self.queue_item(8, "factory:major-pending", pull_request={})]
-        major = self.queue_item(8, "factory:major-pending", state="open", user={"id": 49699333},
+        sha = "a" * 40
+        major = self.queue_item(8, "factory:major-pending", state="open", draft=False,
+                                user={"id": 49699333, "login": "dependabot[bot]"},
+                                head={"sha": sha, "repo": {"full_name": "kivarsha/changelog"}},
                                 base={"ref": "main"}, assignees=[])
+        receipt = [{"body": f"<!-- factory-dependabot-major:v1:{sha} -->", "user": {"id": 41898282},
+                    "created_at": "2026-01-09T00:00:00Z", "updated_at": "2026-01-09T00:00:00Z"}]
         kwargs = {"queue": queue, "pulls": [major], "files": {8: ["README.md"]}, "major": True}
-        self.run_assignment(issue, comments, **kwargs, expected_order=[8], expected_model="major-policy-model")
-        self.run_assignment(issue, comments, **kwargs, missing_model=True, expected_order=[])
-        self.run_assignment(issue, comments, **(kwargs | {"pulls": [major, self.copilot_pull()]}),
+        self.run_assignment(issue, receipt, **kwargs, expected_order=[8], expected_model="major-policy-model")
+        self.run_assignment(issue, receipt, **kwargs, missing_model=True, expected_order=[])
+        self.run_assignment(issue, comments, **kwargs, expected_order=[])
+        self.run_assignment(issue, receipt, **(kwargs | {"pulls": [major | {"draft": True}]}), expected_order=[])
+        self.run_assignment(issue, receipt, **(kwargs | {"pulls": [major, self.copilot_pull()]}),
                             limit=2, expected_order=[])
 
     def test_routine_plan_and_changed_issue(self):

@@ -78,9 +78,9 @@ jobs:
           jq -e 'type == "array" and length > 0 and all(.[]; type == "string")' <<<"$ALLOWED_AUTHORS" >/dev/null
           [[ "$ASSIGN_LIMIT" =~ ^[1-9][0-9]{0,8}$ ]]
           list_issues() {
-            gh api --paginate --slurp "repos/$GH_REPO/issues?state=open&per_page=100"
+            gh api --paginate --slurp "repos/$GH_REPO/issues?state=$1&per_page=100"
           }
-          numbers="$(list_issues |
+          numbers="$(list_issues open |
             jq -r '[.[][] | select(any(.labels[]?;
               .name == "plan:posted" or .name == "factory:major-pending"))] | sort_by(.created_at, .number) |
               .[] | [.number, has("pull_request")] | @tsv')"
@@ -94,12 +94,16 @@ jobs:
           slot_state() {
             local assigned pulls pending linked number managed
             # Read reservations first so a newly created PR cannot fall between the two lists.
-            assigned="$(list_issues)"
+            assigned="$(list_issues all)"
             pulls="$(gh api --paginate --slurp "repos/$GH_REPO/pulls?state=open&per_page=100")"
             managed="$(jq -ec --arg repo "$GH_REPO" '
-              [.[][] | select(.user.id == 198982749 or any(.assignees[]?; .id == 198982749) or
-                (.head.repo.full_name == $repo and ((.head.ref // "") | startswith("copilot/")))) |
-                . + {issues: [(.body // "") | scan("(?im)^\\s*(?:- )?(?:fix(?:es|ed)?|clos(?:e|es|ed)|resolv(?:e|es|ed)) +#([1-9][0-9]*)[. \\t]*$") | .[0] | tonumber]}]
+              [.[][] |
+                (.user.id == 198982749 or
+                 (.head.repo.full_name == $repo and ((.head.ref // "") | startswith("copilot/")))) as $copilot |
+                select($copilot or any(.assignees[]?; .id == 198982749)) |
+                . + {issues: [select($copilot) | (.body // "") |
+                  scan("(?im)^\\s*(?:- )?(?:fix(?:es|ed)?|clos(?:e|es|ed)|resolv(?:e|es|ed)) +#([1-9][0-9]*)[. \\t]*$") |
+                  .[0] | tonumber]}]
             ' <<<"$pulls")"
             occupied="$(jq -ec '
               [.[] | select(all(.labels[]?; .name != "factory:halt" and .name != "factory:parked"))]
@@ -108,8 +112,7 @@ jobs:
             if (( slots >= ASSIGN_LIMIT )); then return; fi
             pending="$(jq -cnr --argjson assigned "$assigned" --argjson reserved "$reserved" --argjson managed "$managed" '
               ([$assigned[][] | select(has("pull_request") | not) |
-                select(any(.assignees[]?; .id == 198982749 or .login == "copilot-swe-agent[bot]")) |
-                select(all(.labels[]?; .name != "factory:halt" and .name != "factory:parked")) | .number] +
+                select(any(.assignees[]?; .id == 198982749 or .login == "copilot-swe-agent[bot]")) | .number] +
                 ($reserved - [$managed[].number])) | unique | .[]
             ')"
             while IFS= read -r number; do
@@ -156,7 +159,7 @@ jobs:
           }
           pull_paths() {
             gh api --paginate --slurp "repos/$GH_REPO/pulls/$1/files?per_page=100" |
-              jq -ec '[.[][] | .filename, (.previous_filename // empty)] | select(length < 3000)'
+              jq -ec '[.[][]] | select(length < 3000) | map(.filename, (.previous_filename // empty))'
           }
           overlaps() {
             local active files other
@@ -176,12 +179,19 @@ jobs:
           }
           read_major() {
             gh api "repos/$GH_REPO/pulls/$1" > "$issue_file" || exit 1
-            jq -e '
-              .state == "open" and .user.id == 49699333 and .base.ref == "main" and
+            jq -e --arg repo "$GH_REPO" '
+              .state == "open" and .user.id == 49699333 and .user.login == "dependabot[bot]" and
+              .base.ref == "main" and .head.repo.full_name == $repo and .draft == false and
               any(.labels[]?; .name == "factory:major-pending") and
               all(.labels[]?; .name != "factory:halt" and .name != "factory:parked" and .name != "needs:decision") and
               all(.assignees[]?; .id != 198982749 and .login != "copilot-swe-agent[bot]")
             ' "$issue_file" >/dev/null
+          }
+          has_major_receipt() {
+            gh api --paginate --slurp "repos/$GH_REPO/issues/$1/comments?per_page=100" > "$comments_file" || exit 1
+            jq -e --arg marker "<!-- factory-dependabot-major:v1:$2 -->" '
+              any(.[][]; .user.id == 41898282 and .created_at == .updated_at and .body == $marker)
+            ' "$comments_file" >/dev/null
           }
           read_state() {
             local number="$1"
@@ -269,7 +279,8 @@ jobs:
             [[ "$number" =~ ^[1-9][0-9]*$ ]] || continue
             if [ "$is_pr" = true ]; then
               read_major "$number" || continue
-              head="$(jq -r '.head.sha' "$issue_file")"
+              head="$(jq -er '.head.sha | select(test("^[0-9a-f]{40}$"))' "$issue_file")"
+              has_major_receipt "$number" "$head" || continue
               model="$DEPENDABOT_MODEL"
               hints="$(pull_paths "$number")"
             else
