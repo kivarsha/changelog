@@ -47,6 +47,21 @@ backup schedule. It runs from `main`; upstream run artifacts and PR code never
 enter the build. The snapshot job screens `data.json` before upload. Only the
 deploy job can publish to Pages.
 
+Each card represents one issue or one same-repository PR targeting `main`.
+The generator checks the author and title edits before including the title.
+The snapshot contains no identities, issue bodies, comments or logs.
+
+Stage rules, first match wins:
+
+1. PR merged in the last seven days: **Shipped**. Exclude older merges and
+   other closed items.
+2. `needs:decision` or `factory:halt`: **Needs owner**.
+3. `factory:parked` or `factory:rejected`: **Idea** (inactive backlog).
+4. Open issue: **Building** if assigned, **Planning** if `plan:posted`,
+   otherwise **Idea**.
+5. Open PR: **Building** if draft, **Merging** if auto-merge is armed and
+   both required checks pass, otherwise **CI**. Missing checks show as unknown.
+
 The page fetches the same-origin snapshot every 60 seconds. A CSS breakpoint
 switches stage columns to a compact list. Cards link to GitHub; the dashboard
 cannot approve, assign or merge work.
