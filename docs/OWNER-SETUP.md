@@ -8,7 +8,7 @@ credentials or denylist contents in repository content, logs or chat.
 1. After reviewing this revision, the coordinator runs
    `bash scripts/repo-settings/apply.sh prepare` with owner credentials, then
    `bash scripts/repo-settings/verify.sh`. In **Settings > Environments**,
-   verify that `factory` and `factory-assign` allow only `main`. Investigate
+   verify that `factory`, `factory-assign` and `factory-write` allow only the `main` branch. Investigate
    any verification failures. No repository-level secrets are permitted.
 2. Verify **Settings > Copilot > Copilot in the cloud** has the firewall on,
    with no extra hosts except those needed for builds. Verify agents have no
@@ -64,6 +64,36 @@ Fine-grained token requirements are documented for
 [assignment](https://github.github.com/gh-aw/reference/copilot-cloud-agent/#authentication)
 and [inference](https://github.github.com/gh-aw/reference/auth/#copilot_github_token).
 
+## Factory write credentials
+
+The private App `changelog-factory-550690` is installed on `changelog` only.
+Keep `FACTORY_APP_ID` (`6178861`), `FACTORY_APP_CLIENT_ID` and the environment
+secret `FACTORY_APP_PRIVATE_KEY` in `factory-write`. Do not grant the App
+ruleset bypass or use a personal access token for these writes.
+The merger and watchdog updater both request Contents, Pull requests and
+Workflows write. Only the merger also requests Checks and Commit statuses
+read. Neither can publish the factory checks.
+
+To rotate the key, generate a new private key in the App settings. Replace
+`FACTORY_APP_PRIVATE_KEY` under **Settings > Environments > factory-write**.
+Verify that the merger mints a token without a fallback warning, then delete
+the old key in the App settings. If a key may have leaked, disable automation
+and revoke that key immediately.
+
+Use a fresh dispatch on `main` to check a repair. The watchdog looks for
+fallback warnings in runs created in the past hour. An older run that you
+re-run keeps its original creation time; check its warning step directly.
+
+After the controller is deployed on `main`, let it merge a fresh eligible
+PR. Record that PR and its `push` run at the merge commit SHA on `main`
+in [issue #63](https://github.com/kivarsha/changelog/issues/63).
+Confirm the factory App performed the merge before setting the Actions variable
+`FACTORY_APP_MERGE_VERIFIED` to `true` to migrate legacy auto-merge requests.
+For a watchdog branch update, record the PR number, new head SHA and the
+`pull_request` runs for `ci-core` and `ci-ios` at that SHA in the same issue.
+An owner merge, a manual CI dispatch or a run for the previous SHA does not
+verify either trigger.
+
 ## Later hardening
 
 1. Keep interaction limits at collaborators only and renew before expiration.
@@ -74,24 +104,20 @@ and [inference](https://github.github.com/gh-aw/reference/auth/#copilot_github_t
    It checks every six hours in case an automated merge did not trigger a push run.
    Control-plane review uses the planner's existing `COPILOT_GITHUB_TOKEN`
    inference secret in the main-only `factory` environment.
-   The check issuer needs Checks write and implicit Metadata read only.
-   Do not use the merger registration helper for it.
+   The issuer is a separate App with Checks write and implicit Metadata read only.
+   Store its numeric ID in the `factory` environment variable `FACTORY_APP_ID`
+   and its key in the `factory` secret `FACTORY_CHECK_APP_PRIVATE_KEY`.
+   Leave the existing `factory-write` App and its credentials unchanged.
    `bash scripts/repo-settings/verify.sh environments` checks the effective
-   branch and tag settings for both environments without reading secrets.
-3. After the trusted check issuer and its environment restriction are
-   independently verified, review and run
-   `python3 scripts/repo-settings/register_merge_app.py --headless` on a
-   trusted computer with owner credentials. Share its one-time form URL
-   privately with the owner, who can paste it into the phone browser and
-   complete registration. Transfer the returned URL securely, never in chat
-   or logs, and paste it at the hidden terminal prompt. Install the App only
-   on this repository. The helper sends the key directly to the `factory`
-   environment. The phone and GitHub registration flow is not yet verified.
+   branch and tag settings for all three environments without reading secrets.
+3. Keep `FACTORY_PRIVACY_DENYLIST` in `factory` environment secrets. Never
+   show, print, commit or send its value.
 4. Pause the merge workflow, let any running reconciliations finish, and
    cancel native auto-merge requests on open PRs before changing the rules.
    Instead of editing the ruleset in the browser, the owner can review
    `scripts/repo-settings/apply.sh` and run its `rules` phase with the
-   independently verified numeric `FACTORY_APP_ID`. It keeps unrelated
+   independently verified numeric `FACTORY_APP_ID` from `factory`, not
+   the merger's ID from `factory-write`. It keeps unrelated
    required contexts and their issuers. Run
    `bash scripts/repo-settings/verify.sh rules` with the same App ID after
    either setup path. Confirm GitHub blocks stale or wrong-source results
@@ -101,10 +127,9 @@ and [inference](https://github.github.com/gh-aw/reference/auth/#copilot_github_t
    from the same dedicated App. Test with two synthetic PRs that share a
    head: only the PR named in all four successful check runs should merge.
    Keep strict CI checks and the no-bypass rule in place. Leave merge queues
-   off. The workflow requests native merge only for a `CLEAN` PR and cancels
-   any request it finds still pending. GitHub checks the expected head at
-   merge; the base, labels and check results can change after the workflow's
-   last read. A manual merge or another merger does not verify this PR binding.
+   off. GitHub's required checks apply to the commit. The controller must
+   also verify that the results belong to the PR it is about to merge.
+   A manual merge or another merger does not verify this PR binding.
    If reconciliation or cancellation fails, inspect open PRs for pending
    auto-merge requests before resuming.
 

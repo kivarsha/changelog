@@ -28,12 +28,15 @@ elif endpoint.endswith("/actions/secrets"):
     print("0")
 elif endpoint.endswith("/environments"):
     print("factory")
-elif endpoint.endswith(("/environments/factory", "/environments/factory-assign")):
+elif endpoint.endswith(("/environments/factory", "/environments/factory-assign", "/environments/factory-write")):
     print(json.dumps({"name": endpoint.split("/")[-1], "deployment_branch_policy": {
         "custom_branch_policies": True, "protected_branches": False}}))
 elif endpoint.endswith("/deployment-branch-policies"):
-    print(json.dumps([{"branch_policies": [{
-        "name": "*" if mode == "broad" else "main", "type": "branch"}]}]))
+    policies = [{"name": "*" if mode == "broad" else "main", "type": "branch"}]
+    pages = [{"branch_policies": policies}]
+    if mode == "extra-write-tag" and "/factory-write/" in endpoint:
+        pages.append({"branch_policies": [{"name": "main", "type": "tag"}]})
+    print(json.dumps(pages))
 elif endpoint == "repos/kivarsha/changelog":
     print("true" if mode == "private" else "false")
 elif endpoint == "apps/github-actions":
@@ -160,6 +163,12 @@ class RepoSettingsTests(unittest.TestCase):
     def test_verify_environment_rejects_wildcard(self):
         self.assertEqual(self.run_apply("environments", script=VERIFY)[0].returncode, 0)
         self.assertNotEqual(self.run_apply("environments", "broad", VERIFY)[0].returncode, 0)
+
+    def test_verify_rejects_extra_tag_in_write_environment(self):
+        result, calls = self.run_apply("environments", "extra-write-tag", VERIFY)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("repos/kivarsha/changelog/environments/factory-write/deployment-branch-policies",
+                      calls[-1]["args"])
 
     def test_issue_update_only_writes_one_owned_marked_comment_on_main(self):
         def run(ref, comments):

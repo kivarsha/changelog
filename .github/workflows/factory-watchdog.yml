@@ -2,6 +2,7 @@ name: Factory watchdog
 on:
   schedule:
     - cron: '*/30 * * * *'
+    - cron: '17 4 * * *'
   workflow_dispatch:
     inputs:
       probe_pr:
@@ -22,9 +23,11 @@ jobs:
     timeout-minutes: 15
     permissions:
       actions: write
+      checks: read
       contents: read
       issues: write
       pull-requests: read
+      statuses: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -37,4 +40,40 @@ jobs:
           FACTORY_ALLOWED_AUTHORS: ${{ vars.FACTORY_ALLOWED_AUTHORS || '["kivarsha"]' }}
           FACTORY_ASSIGN_ENABLED: ${{ vars.FACTORY_ASSIGN_ENABLED }}
           FACTORY_PROBE_PR: ${{ inputs.probe_pr }}
+          FACTORY_CHECK_PARKED: ${{ github.event.schedule == '17 4 * * *' }}
         run: python3 -m scripts.factory.watchdog
+
+  update_behind:
+    if: github.ref == 'refs/heads/main' && !inputs.probe_pr && github.event.schedule != '17 4 * * *'
+    environment: factory-write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Mint factory write token
+        id: app-token
+        continue-on-error: true
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.FACTORY_APP_CLIENT_ID }}
+          private-key: ${{ secrets.FACTORY_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: changelog
+          permission-contents: write
+          permission-pull-requests: write
+          permission-workflows: write
+      - name: Warn on factory token fallback
+        if: steps.app-token.outputs.token == ''
+        run: echo "::warning::Using github.token for branch updates. Downstream CI may not start."
+      - name: Update one behind branch
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
+          GH_REPO: ${{ github.repository }}
+          FACTORY_ALLOWED_AUTHORS: ${{ vars.FACTORY_ALLOWED_AUTHORS || '["kivarsha"]' }}
+        run: python3 -m scripts.factory.watchdog --update-behind

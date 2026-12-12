@@ -13,7 +13,7 @@ def add(path, text):
 class TrustedPolicyTests(unittest.TestCase):
     def setUp(self):
         self.sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=policy.ROOT, text=True).strip()
-        self.pr = {"base": {"sha": self.sha}, "trusted_environments": {"factory", "factory-assign"},
+        self.pr = {"base": {"sha": self.sha}, "trusted_environments": {"factory", "factory-assign", "factory-write"},
                    "title": "Synthetic example", "body": None, "head": {"ref": "sample-branch"}}
 
     def check(self, changes, plan=None, denylist="reservedword"):
@@ -26,9 +26,11 @@ class TrustedPolicyTests(unittest.TestCase):
         changes = [add("App/Example.swift", "example")]
         plan = {"paths": ["App/Exa*.swift"]}
         self.assertEqual(self.check(changes, plan), {key: True for key in (policy.INVARIANTS, policy.PRIVACY, policy.SCOPE)})
-        self.pr["trusted_environments"].clear()
-        self.assertFalse(self.check(changes, plan)[policy.INVARIANTS])
-        self.pr["trusted_environments"].update(("factory", "factory-assign"))
+        for name in ("factory", "factory-assign", "factory-write"):
+            with self.subTest(missing=name):
+                self.pr["trusted_environments"].remove(name)
+                self.assertFalse(self.check(changes, plan)[policy.INVARIANTS])
+                self.pr["trusted_environments"].add(name)
         self.pr["base"]["sha"] = "0" * 40
         self.assertFalse(self.check(changes, plan)[policy.INVARIANTS])
 
@@ -49,7 +51,9 @@ class TrustedPolicyTests(unittest.TestCase):
         original = subprocess.check_output(["git", "show", f"{self.sha}:{path}"], cwd=policy.ROOT).decode()
         change = {"path": path, "status": "D", "old": original, "new": None}
         self.assertFalse(self.check([change])[policy.INVARIANTS])
-        change.update(status="M", new=original.replace("name: ci-core\n    if: ${{ always() }}", "name: ci-core\n    if: 'false'"))
+        changed = original.replace("name: ci-core\n    if: ${{ !cancelled() }}", "name: ci-core\n    if: 'false'")
+        self.assertNotEqual(changed, original)
+        change.update(status="M", new=changed)
         self.assertFalse(self.check([change])[policy.INVARIANTS])
 
     def test_rename_checks_removed_path_and_content(self):

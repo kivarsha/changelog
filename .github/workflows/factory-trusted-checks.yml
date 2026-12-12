@@ -55,7 +55,7 @@ jobs:
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           app-id: ${{ vars.FACTORY_APP_ID }}
-          private-key: ${{ secrets.FACTORY_APP_PRIVATE_KEY }}
+          private-key: ${{ secrets.FACTORY_CHECK_APP_PRIVATE_KEY }}
           permission-checks: write
       - name: Publish for the verified live head
         env:

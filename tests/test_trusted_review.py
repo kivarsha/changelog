@@ -147,7 +147,7 @@ class ReportingTests(unittest.TestCase):
         self.assertIn("#9", weekly[0]["body"])
         self.assertNotRegex(str(history) + str(weekly), "synthetic-sensitive|untrusted-string")
 
-    def test_red_ci_rounds_across_workflows_halt_once(self):
+    def test_red_ci_rounds_across_workflows_request_one_decision(self):
         head = "b" * 40
         repo = "example/repo"
         run = {"event": "pull_request", "path": ".github/workflows/ci.yml", "conclusion": "failure",
@@ -170,5 +170,5 @@ class ReportingTests(unittest.TestCase):
         for path, attempt in [("ci.yml", 1), ("ci-ios.yml", 1), ("ci.yml", 2), ("ci-ios.yml", 2)]:
             event = {"workflow_run": {**run, "path": ".github/workflows/" + path, "run_attempt": attempt}}
             reports.record_red(request, event, repo, [])
-        self.assertEqual(labels, [{"labels": ["factory:halt"]}])
+        self.assertEqual(labels, [{"labels": ["needs:decision"]}])
         self.assertEqual(len(comments), 3)

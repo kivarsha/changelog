@@ -57,8 +57,8 @@ GitHub's default public-repository policy blocks `pull_request_target` runs
 at startup. Auto-merge and Dependabot workflows use trusted `workflow_run`
 after CI, `issue_comment` where needed, and scheduled reconciliation. They
 execute from `main`, inspect live PR state through API, verify run head
-against current PR head, disable any existing auto-merge request before
-re-evaluating that head, and never check out PR code or consume run
+against current PR head, disable auto-merge on a failed CI run for that
+head or an ineligible PR, and never check out PR code or consume run
 artifacts. If `workflow_run.pull_requests` empty, controller searches by head
 SHA and rechecks each live PR. Schedule catches missed events and label
 changes; backstop, not immediate emergency stop.
@@ -114,7 +114,9 @@ automation credential has larger blast radius and must be revocable.
 - Control-plane changes use the same approved plan and required checks as
   other changes, plus a cross-family Blocker review, at most two rounds and
   an owner escalation thereafter. Notify the owner after guardrail changes
-  and in the weekly digest. The `factory:halt` label is the kill switch.
+  and in the weekly digest. Only the owner clears `factory:halt`. Only the
+  owner or the trusted guard on a verified privacy hit may set this kill switch.
+  Resuming deferred work never clears it.
   Firestore rules require emulator tests; signing changes require a build check.
 - Workflow syntax checks must run from trusted base code against the complete
   head tree, not execute PR code. A caller may mark an environment trusted
@@ -152,13 +154,16 @@ automation credential has larger blast radius and must be revocable.
   verification of tested workflow and check issuer. CI also fails if any
   workflow declares `pull_request_target`, preventing regression to
   public-repository startup failure.
-- Use a separate narrowly scoped GitHub App for merging, with no ruleset bypass.
-  Register it only from an owner-controlled computer; the registration helper
-  does not print the one-time code or private key and checks the `factory`
-  environment before storing the key. Its live GitHub flow remains unverified.
-  App-created merges must actually trigger the intended push workflows. Verify
-  App identity, required-check binding and merge behavior experimentally before
-  enabling it. Privileged auto-merge and Dependabot handling run from `main`
+- The factory write App is installed only on `changelog`, with no ruleset
+  bypass. Its private key belongs only in the main-only `factory-write`
+  environment. The merger's `enable` job and watchdog's `update_behind`
+  job give it only to the pinned token action. Neither executes PR-head
+  code. A stolen key could mint tokens up to the installation's full
+  permissions; narrower job tokens do not reduce that risk. Keep it
+  separate from planner and assignment credentials. If minting fails,
+  fall back to `github.token`, warn and flag the fallback in the watchdog.
+  Verify `push` and `pull_request` triggers at their resulting SHAs.
+  Privileged auto-merge and Dependabot handling run from `main`
   on CI `workflow_run` completion, relevant `issue_comment` events and a
   schedule; no PR code or workflow-run artifacts are consumed. Fork-associated
   PRs are resolved from the run head SHA when the event omits its PR list, then

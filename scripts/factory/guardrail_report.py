@@ -101,7 +101,7 @@ def record_red(request, event, repo, allowed):
         request("POST", path, {"body": f"<!-- factory-ci-round:v1:{n}:{head}:{attempt} -->"})
         seen.add(key)
     if len(seen) >= 2:
-        request("POST", f"issues/{n}/labels", {"labels": ["factory:halt"]})
+        request("POST", f"issues/{n}/labels", {"labels": ["needs:decision"]})
         request("POST", path, {"body": stalled})
 
 

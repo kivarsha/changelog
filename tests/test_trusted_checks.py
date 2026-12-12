@@ -95,6 +95,9 @@ class IssuerTests(unittest.TestCase):
         now = datetime(2026, 1, 2, tzinfo=timezone.utc)
         with patch("scripts.factory.planner.parse_comment", return_value=True):
             self.assertEqual(checks.approved_paths(issue, evidence + [approval], 17, now), {"paths": ["App/View.swift"]})
+            for blocked in ("factory:parked", "needs:decision"):
+                pending = issue | {"labels": issue["labels"] + [{"name": blocked}]}
+                self.assertIsNone(checks.approved_paths(pending, evidence + [approval], 17, now))
             self.assertIsNone(checks.approved_paths(issue | {"title": "changed"}, evidence + [approval], 17, now))
             for changed in ({"user": {"id": 1}}, {"updated_at": "later"}, {"issue_url": "other"},
                             {"body": "/approve"}, {"body": approval["body"].replace("12", "13")}):

@@ -91,7 +91,7 @@ def changes_between(base, head):
 
 def verified_environments():
     names = set()
-    for name in ("factory", "factory-assign"):
+    for name in ("factory", "factory-assign", "factory-write"):
         path = f"environments/{name}"
         # Public read endpoints; don't grant environment administration to a workflow.
         policy = api("GET", path, credential=None)["deployment_branch_policy"]
@@ -149,7 +149,7 @@ def approved_paths(issue, comments, number, now):
 
     labels = {label["name"] for label in issue["labels"]}
     if (issue["state"] != "open" or "pull_request" in issue or "plan:posted" not in labels
-            or labels & {"factory:halt", "factory:rejected"}):
+            or labels & {"factory:halt", "factory:rejected", "factory:parked", "needs:decision"}):
         return None
     plans = [c for c in comments if c["user"]["id"] == 41898282 and c["body"].startswith("Factory plan (v1)")]
     owner = [c for c in comments if c["user"]["id"] == 49215128 and c["user"]["login"] == "kivarsha"]

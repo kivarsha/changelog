@@ -3,7 +3,7 @@ set -euo pipefail
 
 api=repos/kivarsha/changelog
 verify_rules() {
-  : "${FACTORY_APP_ID:?Set the independently verified factory App ID}"
+  : "${FACTORY_APP_ID:?Set the independently verified check issuer App ID from factory}"
   local ruleset actions_id
   actions_id="$(gh api apps/github-actions --jq .id)"
   ruleset="$(gh api --paginate "$api/rulesets" --jq '.[] | select(.name == "factory-main") | .id')"
@@ -17,7 +17,7 @@ verify_rules() {
 }
 verify_environments() {
   local environment
-  for environment in factory factory-assign; do
+  for environment in factory factory-assign factory-write; do
     gh api "$api/environments/$environment" |
       jq -e --arg env "$environment" '.name == $env and
         .deployment_branch_policy == {custom_branch_policies: true, protected_branches: false}' >/dev/null
@@ -45,7 +45,7 @@ echo "Expected: all external fork contributors require workflow approval."
 gh api "$api/actions/permissions/fork-pr-contributor-approval"
 echo "Expected: zero repository-level secrets."
 gh api "$api/actions/secrets" --jq '{total_count}'
-echo "Expected: factory and factory-assign restricted to main; confirm enforcement on the current plan."
+echo "Expected: factory, factory-assign and factory-write restricted to main; confirm enforcement on the current plan."
 verify_environments
 echo "Expected: Copilot workflow approval disabled; agent PR jobs have no secrets and firewall remains on."
 gh api "$api/copilot/cloud-agent/configuration" \
@@ -55,7 +55,7 @@ gh api "$api/interaction-limits"
 if [[ -n "${FACTORY_APP_ID:-}" ]]; then
   verify_rules
 else
-  echo "Rules not verified; after the rules phase set FACTORY_APP_ID and run verify.sh rules."
+  echo "Rules not verified; after the rules phase set FACTORY_APP_ID to the check issuer App ID and run verify.sh rules."
 fi
 echo "Expected after public flip: private vulnerability reporting and Dependabot alerts enabled."
 gh api "$api/private-vulnerability-reporting"
