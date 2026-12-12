@@ -225,13 +225,15 @@ class WatchdogTests(unittest.TestCase):
         notice = {"user": event["actor"], "created_at": ago(1), "updated_at": ago(1),
                   "body": "Parked: Waiting for storage.\nResume when: issue #7 is completed.\n"
                           "<!-- factory-parked:v1:33 -->"}
-        completed = {"state": "closed", "state_reason": "completed"}
+        completed = {"state": "closed", "state_reason": "completed", "number": 7,
+                     "repository_url": "https://api.github.com/repos/org/repo"}
         halted = issue | {"labels": issue["labels"] + [{"name": "factory:halt"}]}
         for dependency, live, remove in (
             (completed, issue, True), (completed, halted, False),
             (completed | {"state_reason": "not_planned"}, issue, False),
             (completed | {"state": "open"}, issue, False),
             (completed | {"pull_request": {}}, issue, False),
+            (completed | {"repository_url": "https://api.github.com/repos/org/elsewhere"}, issue, False),
         ):
             with self.subTest(dependency=dependency, live=live), \
                  patch.dict(os.environ, {"GH_REPO": repo, "FACTORY_ALLOWED_AUTHORS": '["owner"]',
@@ -254,7 +256,8 @@ class WatchdogTests(unittest.TestCase):
         with patch.object(parking, "api", return_value=[event]):
             self.assertTrue(parking.decision_matches("org/repo", 4, [notice], 42))
             self.assertFalse(parking.decision_matches("org/repo", 4, [notice], 43))
-            for notices in ([], [notice, notice], [notice | {"user": {"id": 123}}],
+            for notices in ([], [notice, notice], [notice | {"user": {"id": 123}}], [notice | {"user": None}],
+                            [notice | {"created_at": ago(2), "updated_at": ago(2)}],
                             [notice | {"updated_at": ago(0)}],
                             [notice | {"body": notice["body"].replace(":33", ":32")}],
                             [notice | {"body": notice["body"].replace("comment 42", "comment 42 or 43")}]):

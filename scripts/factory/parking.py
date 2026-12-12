@@ -17,11 +17,12 @@ def condition(repo, number, comments):
     if not changes:
         return None
     latest = max(changes, key=lambda event: (event["created_at"], event["id"]))
-    if latest["event"] != "labeled" or latest["actor"]["id"] not in BOTS:
+    if latest["event"] != "labeled" or (latest.get("actor") or {}).get("id") not in BOTS:
         return None
     marker = f"<!-- factory-parked:v1:{latest['id']} -->"
-    notices = [c for c in comments if c["user"].get("id") in BOTS and marker in c["body"]]
-    if len(notices) != 1 or notices[0]["created_at"] != notices[0]["updated_at"]:
+    notices = [c for c in comments if (c.get("user") or {}).get("id") in BOTS and marker in c["body"]]
+    if (len(notices) != 1 or notices[0]["created_at"] != notices[0]["updated_at"] or
+            notices[0]["created_at"] < latest["created_at"]):
         return None
     match = re.fullmatch(
         r"Parked: [^\n]+\nResume when: (issue #([1-9][0-9]*) is completed|"
@@ -51,7 +52,8 @@ def resume(repo, issue, allowed):
     kind, target = recorded
     if kind == "issue":
         dependency = api(f"repos/{repo}/issues/{target}")
-        if ("pull_request" in dependency or dependency["state"] != "closed" or
+        if (dependency["repository_url"] != f"https://api.github.com/repos/{repo}" or
+                dependency["number"] != target or "pull_request" in dependency or dependency["state"] != "closed" or
                 dependency.get("state_reason") != "completed"):
             return
     else:
