@@ -22,13 +22,18 @@ class AutoMergeWorkflowTests(unittest.TestCase):
 
     def execute(
         self, pull, *, run_sha=SHA, conclusion="success", event_name="workflow_run",
-        event_pull_requests=None, associated_prs=None, failed_merge_state=None,
+        event_pull_requests=None, associated_prs=None, failed_merge_state=None, timeline=None,
+        checks=None,
     ):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "pull.json").write_text(json.dumps(pull))
             (root / "after.json").write_text(json.dumps(failed_merge_state or pull))
             (root / "associated.json").write_text(json.dumps(associated_prs or [{"number": 7}]))
+            (root / "timeline.json").write_text(json.dumps([timeline or []]))
+            (root / "checks.json").write_text(json.dumps(checks if checks is not None else [
+                {"name": "ci-core", "state": "SUCCESS"}, {"name": "ci-ios", "state": "SUCCESS"},
+            ]))
             event = {}
             if event_name == "workflow_run":
                 event["workflow_run"] = {
@@ -45,10 +50,15 @@ class AutoMergeWorkflowTests(unittest.TestCase):
                 "    case \"$*\" in\n"
                 "      *\"commits/\"*\"/pulls\"*) jq -r '.[].number' \"$FIXTURE_ROOT/associated.json\" ;;\n"
                 "      *\"pulls?state=open\"*) printf '7\\n' ;;\n"
-                "      *\"pulls/7\"*) if [ -f \"$FIXTURE_ROOT/failed\" ]; then cat \"$FIXTURE_ROOT/after.json\"; else cat \"$FIXTURE_ROOT/pull.json\"; fi ;;\n"
+                "      *\"issues/7/timeline\"*) cat \"$FIXTURE_ROOT/timeline.json\" ;;\n"
+                "      *\"pulls/7\"*) if [ -f \"$FIXTURE_ROOT/failed\" ]; then cat \"$FIXTURE_ROOT/after.json\"; "
+                "elif [ -f \"$FIXTURE_ROOT/ready\" ]; then jq '.draft = false' \"$FIXTURE_ROOT/pull.json\"; "
+                "else cat \"$FIXTURE_ROOT/pull.json\"; fi ;;\n"
                 "      *) echo \"unmatched API: $*\" >&2; exit 1 ;;\n"
                 "    esac ;;\n"
-                "  pr) shift; printf 'pr %s\\n' \"$*\" >> \"$FIXTURE_ROOT/calls\"; "
+                "  pr) shift; if [ \"$1\" = checks ]; then cat \"$FIXTURE_ROOT/checks.json\"; exit 0; fi; "
+                "printf 'pr %s\\n' \"$*\" >> \"$FIXTURE_ROOT/calls\"; "
+                "if [ \"$1\" = ready ]; then touch \"$FIXTURE_ROOT/ready\"; exit 0; fi; "
                 "if [ \"$FAIL_MERGE\" = true ]; then touch \"$FIXTURE_ROOT/failed\"; exit 1; fi ;;\n"
                 "  *) exit 1 ;;\n"
                 "esac\n"
@@ -139,6 +149,35 @@ class AutoMergeWorkflowTests(unittest.TestCase):
         self.assertIn("workflow_run:", source)
         self.assertIn("schedule:", source)
         self.assertNotIn("actions/checkout", source)
+
+    def test_completed_copilot_draft_requires_current_green_checks(self):
+        pull = self.eligible_pull(draft=True, assignees=[{"id": 198982749}])
+        timeline = [
+            {"event": "copilot_work_started", "created_at": "2026-01-01T00:00:00Z"},
+            {"event": "copilot_work_finished", "created_at": "2026-01-01T00:01:00Z",
+             "performed_via_github_app": {"id": 1143301}},
+        ]
+        status, calls = self.execute(pull, timeline=timeline)
+        self.assertEqual(status, 0)
+        self.assertEqual(calls, ["pr ready 7 --repo kivarsha/changelog",
+                                 "pr merge 7 --repo kivarsha/changelog --auto --merge"])
+        for invalid in (
+            timeline + [{"event": "copilot_work_started", "created_at": "2026-01-01T00:02:00Z"}],
+            timeline + [{"event": "commented", "created_at": "2026-01-01T00:02:00Z",
+                         "body": "@copilot please revise"}],
+            [timeline[0], timeline[1] | {"performed_via_github_app": {"id": 1}}],
+            [timeline[0], timeline[1], timeline[1]],
+        ):
+            status, calls = self.execute(pull, timeline=invalid)
+            self.assertEqual((status, calls), (0, []))
+        status, calls = self.execute(pull, timeline=timeline, checks=[
+            {"name": "ci-core", "state": "SUCCESS"}, {"name": "ci-ios", "state": "FAILURE"},
+        ])
+        self.assertEqual((status, calls), (0, []))
+        status, calls = self.execute(pull | {"assignees": []}, timeline=timeline)
+        self.assertEqual((status, calls), (0, []))
+        status, calls = self.execute(pull | {"labels": [{"name": "factory:halt"}]}, timeline=timeline)
+        self.assertEqual((status, calls), (0, []))
 
 
 if __name__ == "__main__":

@@ -57,6 +57,22 @@ jobs:
             return 1
           }
 
+          copilot_finished() {
+            gh api --paginate --slurp "repos/$GH_REPO/issues/$number/timeline?per_page=100" |
+              jq -e '
+                (add // []) as $events |
+                [$events[] | select(.event == "copilot_work_started" or .event == "copilot_work_finished")] as $work |
+                if ($work | length) == 0 then false else
+                  ($work | map(.created_at) | max) as $latest |
+                  ([$work[] | select(.created_at == $latest)] |
+                    length == 1 and .[0].event == "copilot_work_finished" and
+                    .[0].performed_via_github_app.id == 1143301) and
+                  ([$events[] | select(.event == "commented" and .created_at >= $latest and
+                    ((.body // "") | test("@copilot\\b"; "i")))] | length == 0)
+                end
+              ' >/dev/null
+          }
+
           while IFS= read -r number; do
             [ -n "$number" ] || continue
             [[ "$number" =~ ^[1-9][0-9]*$ ]]
@@ -69,6 +85,31 @@ jobs:
                [ "$(jq -r '.head.sha' <<<"$pull")" != "$RUN_SHA" ]; then
               echo "PR #$number has advanced beyond this CI run; skipping."
               continue
+            fi
+            if jq -e --arg repo "$GH_REPO" '
+              .draft == true and .head.repo.full_name == $repo and
+              ([.labels[].name] | index("factory:halt") == null) and
+              (.user.id == 198982749 or any(.assignees[]?; .id == 198982749))
+            ' <<<"$pull" >/dev/null; then
+              checked_sha="$(jq -r '.head.sha' <<<"$pull")"
+              if copilot_finished &&
+                 checks="$(gh pr checks "$number" --repo "$GH_REPO" --required --json name,state)" &&
+                 jq -e 'length > 0 and all(.[]; .state == "SUCCESS") and
+                   ([.[].name] | index("ci-core") != null and index("ci-ios") != null)' <<<"$checks" >/dev/null; then
+                current="$(gh api "repos/$GH_REPO/pulls/$number")"
+                if jq -e --arg sha "$checked_sha" --arg repo "$GH_REPO" '
+                  .state == "open" and .base.ref == "main" and .head.sha == $sha and
+                  .head.repo.full_name == $repo and .draft == true and
+                  ([.labels[].name] | index("factory:halt") == null)
+                ' <<<"$current" >/dev/null && copilot_finished; then
+                  gh pr ready "$number" --repo "$GH_REPO"
+                  pull="$(gh api "repos/$GH_REPO/pulls/$number")"
+                  if [ "$(jq -r '.head.sha' <<<"$pull")" != "$checked_sha" ]; then
+                    echo "PR #$number advanced while marking ready; skipping."
+                    continue
+                  fi
+                fi
+              fi
             fi
             auto_requested="$(jq -r '.auto_merge != null' <<<"$pull")"
             if [ "$EVENT_NAME" = workflow_run ] && [ "$auto_requested" = true ]; then
