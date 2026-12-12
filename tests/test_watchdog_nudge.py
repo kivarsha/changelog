@@ -1,0 +1,132 @@
+import json
+import os
+from pathlib import Path
+import subprocess
+import unittest
+from unittest.mock import patch
+
+from tests.test_assignment_isolation import load_workflow
+
+WORKFLOW = Path(__file__).resolve().parents[1] / ".github/workflows/factory-watchdog.yml"
+REPO = "owner/changelog"
+ROOT = f"repos/{REPO}"
+SHA = "a" * 40
+OWNER = {"type": "User", "id": 10, "login": "owner"}
+COPILOT = {"type": "Bot", "id": 198982749, "login": "copilot-swe-agent[bot]"}
+PR = {"number": 7, "head": {"repo": {"full_name": REPO}, "sha": SHA},
+      "base": {"ref": "main"}, "user": COPILOT, "assignees": [], "state": "open",
+      "title": "Synthetic $(echo unsafe) title", "labels": [], "mergeable_state": "dirty"}
+CI = {"name": "ci-core", "head_sha": SHA, "app": {"id": 15368},
+      "status": "completed", "conclusion": "failure"}
+START = {"event": "copilot_work_started", "created_at": "2026-01-01T00:00:00Z",
+         "performed_via_github_app": {"id": 1143301}}
+FINISH = START | {"event": "copilot_work_finished", "created_at": "2026-01-01T00:01:00Z"}
+
+
+def body(sha):
+    return (f"@copilot Repair the merge conflict or failed required checks on PR #7 at {sha}.\n\n"
+            f"<!-- factory-watchdog:nudge:v1:{sha} -->")
+
+
+def comment(sha, user=OWNER):
+    return {"body": body(sha), "user": user}
+
+
+class WatchdogNudgeTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.workflow = load_workflow(WORKFLOW)
+        cls.job = cls.workflow["jobs"]["nudge"]
+        cls.script = cls.job["steps"][0]["run"]
+
+    def test_ci_completion_enables_only_main_nudges(self):
+        self.assertEqual(self.workflow["true"]["workflow_run"], {"workflows": ["CI"], "types": ["completed"]})
+        self.assertEqual(self.job["if"], "vars.FACTORY_ASSIGN_ENABLED == 'true' && github.ref == 'refs/heads/main' "
+                         "&& !inputs.probe_pr && ((github.event_name == 'schedule' && github.event.schedule == "
+                         "'*/30 * * * *') || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_run')")
+
+    def execute(self, *, pr=PR, live=None, final=None, timeline=(), comments=(), principal=OWNER,
+                runs=(), broken_route=None):
+        writes = []
+        live_pulls = iter([live or pr, final or live or pr])
+        responses = {
+            f"{ROOT}/pulls?state=open&base=main&per_page=100": [[pr]],
+            f"{ROOT}/commits/{SHA}/check-runs?filter=latest&per_page=100": [
+                {"check_runs": runs[:100]}, {"check_runs": runs[100:]}],
+            f"{ROOT}/issues/7/timeline?per_page=100": [[], timeline],
+            f"{ROOT}/issues/7/comments?per_page=100": [[], comments],
+            f"{ROOT}/rules/branches/main": [[{"type": "required_status_checks", "parameters": {
+                "required_status_checks": [{"context": "ci-core", "integration_id": 15368}]
+            }}]],
+        }
+
+        def gh(args, **kwargs):
+            cmd, api, path, *flags = args
+            self.assertEqual((cmd, api), ("gh", "api"))
+            self.assertNotIn("COMMENT_TOKEN", kwargs["env"])
+            self.assertEqual(kwargs["env"]["GH_TOKEN"], "comment" if flags[:2] == ["--method", "POST"] else "read")
+            if path == f"{ROOT}/issues/7/comments":
+                self.assertEqual(flags[:-1], ["--method", "POST", "-f"])
+                writes.append(flags[-1])
+                value = {"user": principal}
+            elif path == f"{ROOT}/pulls/7":
+                self.assertEqual(flags, [])
+                value = next(live_pulls)
+            else:
+                self.assertEqual(flags, ["--paginate", "--slurp"])
+                value = responses[path]
+            return subprocess.CompletedProcess(args, int(path == broken_route), json.dumps(value), "")
+
+        with patch.dict(os.environ, {"GH_REPO": REPO, "ALLOWED_AUTHORS": '["owner"]', "OWNER_ID": "10",
+                                     "GH_TOKEN": "read", "COMMENT_TOKEN": "comment"}), \
+             patch("subprocess.run", side_effect=gh):
+            exec(self.script, {})
+        return writes
+
+    def test_posts_only_fixed_request_for_same_head_conflict_or_required_failure(self):
+        for pr, checks in ((PR, []), (PR | {"user": OWNER, "assignees": [OWNER, COPILOT],
+                                            "mergeable_state": "clean"}, [CI])):
+            with self.subTest(pr=pr):
+                self.assertEqual(self.execute(pr=pr, runs=checks, timeline=[START, FINISH]), ["body=" + body(SHA)])
+        for check in (CI | {"app": {"id": 99}}, CI | {"name": "optional"}, CI | {"head_sha": "b" * 40},
+                      CI | {"status": "in_progress"}, CI | {"conclusion": "success"}):
+            with self.subTest(check=check):
+                self.assertEqual(self.execute(pr=PR | {"mergeable_state": "clean"}, runs=[check]), [])
+        runs = [CI | {"name": "optional"}] * 100 + [CI]
+        self.assertEqual(self.execute(pr=PR | {"mergeable_state": "clean"}, runs=runs), ["body=" + body(SHA)])
+        self.assertEqual(self.execute(live=PR | {"mergeable_state": "clean"}, runs=[]), [])
+        self.assertEqual(self.execute(live=PR | {"mergeable_state": "clean"}, runs=runs,
+                                      final=PR | {"head": PR["head"] | {"sha": "c" * 40}}), [])
+
+    def test_revalidates_eligibility_head_and_conflict_before_post(self):
+        changes = [{"labels": [{"name": label}]} for label in (
+            "factory:halt", "factory:parked", "factory:blocked", "needs:decision", "factory:rejected",
+            "factory:major-pending", "blocked")]
+        changes += [{"base": {"ref": "other"}}, {"head": PR["head"] | {"repo": {"full_name": "fork/changelog"}}},
+                    {"head": PR["head"] | {"sha": "b" * 40}}, {"title": "Blocked: decision"},
+                    {"user": OWNER}, {"user": OWNER | {"login": "outsider"}, "assignees": [COPILOT]},
+                    {"user": COPILOT | {"type": "User"}}, {"state": "closed"}, {"mergeable_state": "clean"}]
+        for change in changes:
+            with self.subTest(change=change):
+                self.assertEqual(self.execute(final=PR | change), [])
+        self.assertEqual(self.execute(pr=PR | {"head": PR["head"] | {"sha": "$(echo unsafe)"}}), [])
+        self.assertEqual(self.execute(pr=PR | {"number": "7 $(echo unsafe)"}), [])
+
+    def test_unpaired_or_ambiguous_work_events_block(self):
+        for timeline in ([START], [FINISH], [START, FINISH, START | {"created_at": "2026-01-01T00:02:00Z"}],
+                         [START, FINISH | {"performed_via_github_app": {"id": 12}}]):
+            with self.subTest(timeline=timeline):
+                self.assertEqual(self.execute(timeline=timeline), [])
+        with self.assertRaises(SystemExit):
+            self.execute(broken_route=f"{ROOT}/issues/7/timeline?per_page=100")
+
+    def test_only_exact_owner_requests_consume_per_head_and_per_pr_budget(self):
+        old = comment("b" * 40)
+        fake = [comment(SHA, OWNER | {"id": 77}), comment(SHA, COPILOT),
+                old | {"body": "copied: " + body(SHA)}, old | {"body": body(SHA).replace("#7", "#8")},
+                old | {"body": body(SHA).replace(SHA, "b" * 40, 1)}]
+        self.assertEqual(self.execute(comments=[old, old, *fake]), ["body=" + body(SHA)])
+        for comments in ([comment(SHA)], [old, comment("c" * 40)]):
+            self.assertEqual(self.execute(comments=comments), [])
+        with self.assertRaises(SystemExit):
+            self.execute(principal=OWNER | {"id": 11})
