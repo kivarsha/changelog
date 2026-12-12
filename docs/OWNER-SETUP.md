@@ -8,7 +8,7 @@ credentials or denylist contents in repository content, logs or chat.
 1. After reviewing this revision, the coordinator runs
    `bash scripts/repo-settings/apply.sh prepare` with owner credentials, then
    `bash scripts/repo-settings/verify.sh`. In **Settings > Environments**,
-   verify that `factory` and `factory-assign` allow only `main`. Investigate
+   verify that `factory`, `factory-assign` and `factory-write` allow only the `main` branch. Investigate
    any verification failures. No repository-level secrets are permitted.
 2. Verify **Settings > Copilot > Copilot in the cloud** has the firewall on,
    with no extra hosts except those needed for builds. Verify agents have no
@@ -64,24 +64,42 @@ Fine-grained token requirements are documented for
 [assignment](https://github.github.com/gh-aw/reference/copilot-cloud-agent/#authentication)
 and [inference](https://github.github.com/gh-aw/reference/auth/#copilot_github_token).
 
+## Factory write credentials
+
+The private App `changelog-factory-550690` is installed on `changelog` only.
+Keep `FACTORY_APP_ID` (`6178861`), `FACTORY_APP_CLIENT_ID` and the environment
+secret `FACTORY_APP_PRIVATE_KEY` in `factory-write`. Do not grant the App
+ruleset bypass or use a personal access token for these writes.
+
+To rotate the key, generate a new private key in the App settings. Replace
+`FACTORY_APP_PRIVATE_KEY` under **Settings > Environments > factory-write**.
+Verify that the merger mints a token without a fallback warning, then delete
+the old key in the App settings. If a key may have leaked, disable automation
+and revoke that key immediately.
+
+Use a fresh dispatch on `main` to check a repair. The watchdog looks for
+fallback warnings in runs created in the past hour. An older run that you
+re-run keeps its original creation time; check its warning step directly.
+
+After the controller is deployed on `main`, let it merge a fresh eligible
+PR. Record that PR and its `push` run at the merge commit SHA on `main`
+in [issue #63](https://github.com/kivarsha/changelog/issues/63).
+Confirm the factory App performed the merge before setting the Actions variable
+`FACTORY_APP_MERGE_VERIFIED` to `true` to migrate legacy auto-merge requests.
+For a watchdog branch update, record the PR number, new head SHA and the
+`pull_request` runs for `ci-core` and `ci-ios` at that SHA in the same issue.
+An owner merge, a manual CI dispatch or a run for the previous SHA does not
+verify either trigger.
+
 ## Later hardening
 
 1. Keep interaction limits at collaborators only and renew before expiration.
    Verify secret scanning, push protection, Dependabot alerts, CodeQL and
    private vulnerability reporting.
-2. After the trusted check issuer and its environment restriction are
-   independently verified, review and run
-   `python3 scripts/repo-settings/register_merge_app.py --headless` on a
-   trusted computer with owner credentials. Share its one-time form URL
-   privately with the owner, who can paste it into the phone browser and
-   complete registration. Transfer the returned URL securely, never in chat
-   or logs, and paste it at the hidden terminal prompt. Install the App only
-   on this repository. The helper sends the key directly to the `factory`
-   environment. The phone and GitHub registration flow is not yet verified.
-3. Set the private-term denylist only in a reviewed trusted privacy job or
+2. Set the private-term denylist only in a reviewed trusted privacy job or
    service. Never show, print, commit or send its value. The guard is not
    implemented yet.
-4. After the walking loop works and the checks are implemented, review and
+3. After the walking loop works and the checks are implemented, review and
    apply the `rules` phase with the verified factory App ID. Verify strict
    mode, every check issuer and the no-bypass rule.
 
