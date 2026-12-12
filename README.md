@@ -1,2 +1,38 @@
-# changelog
-A small iPhone baby-care log (feeds, diapers, growth), built end-to-end by an agent software factory.
+# Changelog
+
+Changelog is a planned iPhone care log for feeds, diapers and growth, with widgets, Siri shortcuts and sync between two phones.
+
+## Status
+
+- Built: A SwiftUI app shell, a standalone Swift core package and unsigned simulator builds.
+- In progress: [Factory sweep](https://github.com/kivarsha/changelog/issues/82).
+- Next: Care logging, the rest of the [app MVP](docs/PRODUCT.md#mvp-checklist) and the [factory dashboard](https://github.com/kivarsha/changelog/issues/73).
+
+The [iPhone build workflow](https://github.com/kivarsha/changelog/pull/56) has merged, but a successful device build is unverified. The [GitHub Pages dashboard](https://kivarsha.github.io/changelog/) is pending deployment.
+
+[Open PRs](https://github.com/kivarsha/changelog/pulls) · [Copilot agent sessions](https://github.com/kivarsha/changelog/agents) · [Watchdog report](https://github.com/kivarsha/changelog/issues/66)
+
+## How it's built
+
+```mermaid
+flowchart LR
+    Idea --> Plan --> Copilot --> CI --> Merge[Auto-merge] --> Build[Unsigned build]
+```
+
+Copilot implements the plan. The owner weighs in when a decision is needed. Eligible PRs merge after required checks pass, and CI packages unsigned builds from `main`.
+
+## Propose an idea
+
+Use the [Idea form](https://github.com/kivarsha/changelog/issues/new?template=idea.yml). You don't need to add labels.
+
+- `factory:parked` means the work is deferred. It can resume if its recorded condition is met.
+- `factory:halt` stops automation where the label applies until the owner clears it.
+
+## Repository map
+
+- [`App/`](App/): SwiftUI app.
+- [`Packages/Core/`](Packages/Core/): Swift domain package with no dependencies.
+- [`scripts/factory/`](scripts/factory/): Factory automation.
+- [`docs/`](docs/): [Architecture](docs/ARCHITECTURE.md), [threat model](docs/THREAT-MODEL.md) and [decision records](docs/decisions/).
+
+This repository is public. Use synthetic data only, including in issues, screenshots and test fixtures.

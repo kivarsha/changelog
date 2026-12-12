@@ -3,10 +3,10 @@
 Status: Accepted
 
 ## Context
-The first client needs iPhone-native interaction and platform integrations.
+First client needs native iPhone interaction and platform integrations.
 
 ## Decision
-Use SwiftUI for an iPhone app. Bootstrap only a minimal app target.
+Use SwiftUI. Start with a minimal iPhone app target only.
 
 ## Consequences
-Apple platforms are the first target; Core remains independent of SwiftUI.
+Apple platforms first. Keep Core independent of SwiftUI.

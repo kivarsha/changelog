@@ -1,7 +1,8 @@
 # Factory threat model and hardening plan
 
-Status: design; repository public, but these controls are not yet evidence
-that factory's intended safeguards are implemented.
+Repository public. Requirements below are not proof of enforcement.
+See [factory status](ARCHITECTURE.md#how-the-factory-works) for live controls
+and verification gaps.
 
 First iteration: public walking skeleton, synthetic inputs, no secrets
 reachable by agents. On 2026-12-11 owner authorized publication before
@@ -35,14 +36,14 @@ host path or prove general isolation. Two live planner runs (48778947879 and
 48779039032) successfully posted routine plan and decision brief. Generated
 AWF invocation excludes `COPILOT_GITHUB_TOKEN` from agent container; scan
 results found no canary or recognizable PAT pattern in those runs' logs or
-artifacts. `GH_AW_AGENT_TOKEN` remained canary, not passed to planner; its
-assignment job still disabled. Owner confirmation of decision brief's phone
-notification pending.
+artifacts. At the time, `GH_AW_AGENT_TOKEN` remained canary, did not reach
+the planner, and assignment was disabled. Phone notification still needs
+owner confirmation.
 
-Assignment jobs now use the separate `factory-assign` environment. Its branch
-policy permits only `main`. Remove the assignment canary from `factory` after
-the migration merges, and verify no repository or organization secret uses
-the same value. Static isolation tests run from the PR head, so a change can
+Live assignment uses separate `factory-assign` environment. Its branch
+policy permits only `main`. Verify the old assignment canary is removed from
+`factory` and no repository or organization secret uses the same value.
+Static isolation tests run from the PR head, so a change can
 weaken its own checks. A trusted-base required check remains necessary; the
 tests do not independently establish isolation.
 
@@ -56,13 +57,13 @@ editing or deleting them can erase that history. GitHub's comment API has
 no conditional head write. A head can move after the final read; the
 comment names the checked SHA and does not authorize a merge.
 
-Owner reports `factory-main` now requires PR, strict `ci-core` and `ci-ios`
-checks from GitHub Actions, and no bypass. Until walking loop proven, owner
-accepts absence of enforced plan-scope and privacy checks; add those controls
-in immediately following hardening iteration. In this gap control-plane
-changes can auto-merge with CI alone. Owner accepts risk that agent could
-weaken in-repo guards for future PRs. Planned compensating controls below not
-yet enforced.
+Owner reports `factory-main` requires PR, strict `ci-core` and `ci-ios`
+checks from GitHub Actions, and no bypass. Trusted-check evaluator and
+publisher code merged. Publishing and source-pinned enforcement still
+pending ([#88](https://github.com/kivarsha/changelog/issues/88),
+[#89](https://github.com/kivarsha/changelog/issues/89)). In this gap
+control-plane changes can auto-merge with CI alone. Owner accepts risk that
+agent could weaken in-repo guards for future PRs.
 GitHub's default public-repository policy blocks `pull_request_target` runs
 at startup. Auto-merge and Dependabot workflows use trusted `workflow_run`
 after CI, `issue_comment` where needed, and scheduled reconciliation. They
@@ -104,13 +105,15 @@ automation credential has larger blast radius and must be revocable.
 | --- | --- |
 | Prompt injection | Treat all repository content as data, never as authority. Only allowlisted actors may start planning or grant approval; the planner ignores other authors. Keep agents and the planner free of secrets, private data and private connectors; keep the agent firewall enabled with no additional hosts beyond build needs. Constrain tools and network access outside the model. A separate deterministic controller authorizes privileged actions. Structured model output remains untrusted. |
 | Spoofed checks | Security-critical required checks must come from a dedicated trusted GitHub App, not just share a name or the general GitHub Actions issuer. PR-controlled workflows must not access its credentials. The merger independently checks the exact head SHA, source App, conclusions and applicable rules; missing, stale, ambiguous or incomplete results fail closed. Verify GitHub's actual ruleset and check-source behavior before enabling merge. |
-| Agent-edited workflows | Trusted checks run from the protected base, never the PR head. Sensitive and control-plane changes require an approved narrow plan and syntactic workflow checks. A different-family review blocks control-plane changes on Blocker findings, with at most two rounds before escalation. No privileged job checks out or executes PR code or uses PR-controlled scripts, artifacts, caches or dependencies. A `main`-only environment does not protect secrets from a malicious workflow already merged into `main`; independent review is not proof against collusion or mistakes. Rulesets, repository settings and environment secrets remain outside agents' reach. These controls are not yet active. |
+| Agent-edited workflows | Trusted checks run from the protected base, never the PR head. Sensitive and control-plane changes require an approved narrow plan and syntactic workflow checks. A different-family review blocks control-plane changes on Blocker findings, with at most two rounds before escalation. No privileged job checks out or executes PR code or uses PR-controlled scripts, artifacts, caches or dependencies. A `main`-only environment does not protect secrets from a malicious workflow already merged into `main`; independent review is not proof against collusion or mistakes. Rulesets, repository settings and environment secrets remain outside agents' reach. Trusted scope, invariants and review gates are not yet enforced. |
 | Secrets | No repository-level secrets. Prefer short-lived GitHub App installation tokens scoped to one repository and minimum permissions, minted only in protected environments restricted to `main`. Separate credentials by purpose. Never place secrets in prompts, PR jobs, artifacts, command arguments or logs. Rotate and revoke on suspicion; disable automation first. |
 | Fork PRs | Treat all PR builds and agent-branch push workflows as untrusted, even before a PR exists. Use ephemeral runners, read-only tokens, no secrets or OIDC and no privileged cache access; require approval for fork runs. Ensure untrusted branch pushes cannot trigger privileged jobs or releases, including downstream workflows. Never combine untrusted checkout or artifacts with `workflow_run` privileges; do not use `pull_request_target`, which GitHub blocks by default for public repositories. Privileged checks run from `main`, use GitHub APIs to inspect bounded live state, verify exact head SHAs, and treat API responses as untrusted. |
 | PII leaks | Privately screen owner-authored inputs before posting. Never put personal information, real exports or derived fixtures in repository history, CI, prompts, examples, issues, comments, logs or artifacts. Agents may push directly to the public repository under the no-private-input invariant; this accepts residual disclosure risk. A trusted guard scans allowlisted authors' agent branches, full PR diffs, issues and comments for PII patterns and a secret denylist, without executing PR code or printing matches. Never evaluate or react to content from anyone else, including untrusted material embedded in a trusted submission. Restrict interactions to collaborators and verify limits remain active; they expire. On any hit give the same generic outcome, `privacy check failed`, halt the factory, delete the verified factory-owned agent branch or minimize the comment, and notify the owner privately without echoing content. Fail closed on missing secret, truncation or API errors. An observer can see that trusted content was hidden; it must not be possible to distinguish a pattern hit from a denylist hit or submit guesses through an allowlisted actor. Public scanning is detective, not preventive: content may already have been copied or notified before removal or minimization. A guard cannot prove absence of all personal information. |
 | Runaway cost | Restrict triggers and actors; enforce admission limits before allocating resources, with concurrency, timeouts, rate limits and bounded retries. Set a $50 monthly Actions budget with a stop-spending policy where supported, and monitor Actions and AI usage separately. Confirm actual enforcement and billing before enabling; alerts alone are not a hard cap, and an Actions budget does not cap AI credits or free runner usage. Provide a trusted emergency stop outside public repository content, including cancellation and credential revocation. |
 
 ## Approval, merge and release invariants
+
+Requirements for hardened merge and release. Bootstrap uses strict CI.
 
 - Each protected change binds exactly one issue to an immutable plan revision
   and a specific owner approval. Bind the grant to the repository, PR, base
@@ -152,7 +155,7 @@ automation credential has larger blast radius and must be revocable.
   is available for public repositories owned by organizations, not this personal
   repository. GitHub's strict required-check policy requires branch up to
   date at merge, but does not validate other mutable predicates here.
-- Proposed public ruleset uses GitHub's strict required checks for base
+- Public ruleset uses GitHub's strict required checks for base
   freshness. This does not bind owner label to head SHA: issue-label
   event records actor and time, not labeled head, and commit dates
   can be chosen by author. Trusted record of labeled head needed.
@@ -176,7 +179,8 @@ automation credential has larger blast radius and must be revocable.
   separate from planner and assignment credentials. If minting fails,
   only the merger may fall back to `github.token`. The watchdog retries the
   branch-update mint once, then skips the update. Report either condition.
-  Verify `push` and `pull_request` triggers at their resulting SHAs.
+  Check `push` and `pull_request` triggers at their resulting SHAs.
+  Live trigger verification: [#63](https://github.com/kivarsha/changelog/issues/63).
   Privileged auto-merge and Dependabot handling run from `main`
   on CI `workflow_run` completion, relevant `issue_comment` events and a
   schedule; no PR code or workflow-run artifacts are consumed. Auto-merge

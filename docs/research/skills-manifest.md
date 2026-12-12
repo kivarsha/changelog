@@ -1,9 +1,9 @@
 # Skills manifest
 
-Research only. Checked live 2026-12-11 with `gh api`, `git clone
+Research only. Surveyed 2026-12-11 with `gh api`, `git clone
 --filter=blob:none`, `gh skill install --pin` into scratch repo, GitHub docs.
 
-Installed (ADR 0012, cap 8): `caveman`, `caveman-commit`, `humanizer`, `pr`,
+Installed on `main` (ADR 0012, cap 8): `caveman`, `caveman-commit`, `humanizer`, `pr`,
 `writing-for-agents`, `review-ios-ui-apple-hig`, `ios-accessibility`,
 `diagnose-ci-gate`. Rest of day-1 list and "Listed" items (ADR 0005) wait for
 a new decision; `design-review` agent not added. Firebase waits for Phase 2.
@@ -11,9 +11,10 @@ a new decision; `design-review` agent not added. Firebase waits for Phase 2.
 Scope: skills, agents, tools for Linux cloud agent, macOS CI, gh-aw factory.
 Out of scope: CI caching, metrics ledger, retro agent.
 
-## Adopt day 1
+## Original day-1 picks
 
-Cap 8 new picks. Used 6: 5 vendored skills, 1 in-house agent.
+Original proposal: cap 8 new picks. Picked 6: 5 vendored skills,
+1 in-house agent. Installed set above controls.
 
 | # | Skill | Source path | Pin (full SHA) | Why |
 |---|---|---|---|---|
@@ -37,8 +38,8 @@ No pick ships scripts, symlinks or `allowed-tools`.
 | Swift Concurrency | `AvdLee/Swift-Concurrency-Agent-Skill` `skills/swift-concurrency` | `5950769e057bbf7ffce9ea090311577698e2abdb` | Confirm. References ~52k tokens, on demand. Footer has course link with UTM tag. |
 | SwiftUI | `twostraws/SwiftUI-Agent-Skill` `swiftui-pro` | `614776581d8fd3ea1fa019e98495094b962e6c10` | Confirm. |
 | Firebase | `firebase/agent-skills` `skills/*` | HEAD `0127caacd0ccb64873d7fa3b7736cc1642036920` | Flag: defer to Phase 2 (ADR 0002). Then vendor only `firebase-auth-basics`, `firebase-firestore`, `firestore-rules-creation`, `firebase-security-rules-auditor`. Apache-2.0. |
-| ci-doctor | `githubnext/agentics` `workflows/ci-doctor.md` | `578e0e0ea6291fed42a36d3fd46cec6a0e86afd8` | Confirm, conditional. Fires on failed `CI` run on `main`; name matches. Workflow-token merges may not trigger `push` (ARCHITECTURE) → runs may be rare. |
-| update-docs | same, `workflows/update-docs.md` | `15f1198fc5d5e99e45b4a1d09adb00d9a18e238f` | Flag: later. `push` to `main` may not fire on workflow-token merges; owner pushes do fire it. If adopted: weekly schedule, explicit diff range, skip empty weeks, separate AI budget (ADR 0007). |
+| ci-doctor | `githubnext/agentics` `workflows/ci-doctor.md` | `578e0e0ea6291fed42a36d3fd46cec6a0e86afd8` | Candidate, not installed. Fires on failed `CI` on `main`; name matches. See [ADR 0010](../decisions/0010-control-plane.md) for merge-trigger behavior. |
+| update-docs | same, `workflows/update-docs.md` | `15f1198fc5d5e99e45b4a1d09adb00d9a18e238f` | Later. See [ADR 0010](../decisions/0010-control-plane.md) for merge-trigger behavior. If adopted: weekly schedule, explicit diff range, skip empty weeks, separate AI budget (ADR 0007). |
 | code-simplifier | same, `workflows/code-simplifier.md` | `899b885494293202a03b67147ebf4ff419d08498` | Flag: later. Daily, 308 lines, no Swift host in `network.allowed`. |
 | repo-status | same, `workflows/repo-status.md` | `ae8d551f07c7ed7619f8c58c7bb4c3ac89395d38` | Flag: sets `lockdown: false` and `min-integrity: none` → reads third-party text in public repo (ADR 0009). Daily, "engaging" tone, closes old reports. Before use: pre-inference author filter like planner, weekly, no auto-close, parked decisions first, plain owner voice. |
 | ADR skill | `github/awesome-copilot` `skills/create-architectural-decision-record` | `caab1f623bb68a330f294a11279597d7ae7be737` | Flag: skip. Asks user for inputs, uses `${input:…}` VS Code placeholders, heavier format. AGENTS.md already mandates minimal ADR format. |
@@ -58,7 +59,7 @@ Pinning fixes bytes. Does not make content trustworthy.
 - After merge, run one synthetic issue per batch. Check agent picked routed
   skill before relying on routing.
 
-Checked now on installed set: no scripts, no symlinks, no
+Checked installed set: no scripts, no symlinks, no
 `allowed-tools`. `diagnose-ci-gate` = 2 Markdown files.
 
 ## Built-ins: no vendoring, no instruction cost
@@ -66,15 +67,15 @@ Checked now on installed set: no scripts, no symlinks, no
 | Tool | Use | Status |
 |---|---|---|
 | `gh pr edit <n> --attach './after.png#alt'`, `gh pr comment <n> --attach` | Upload screenshot or video into PR body or comment. | In gh 2.106.1. Needs push access. Token type for Actions and agent: UNVERIFIED. Never put owner PAT in PR CI. Fallback: `actions/upload-artifact` link, as in `unsigned-build.yml`. |
-| `xcrun simctl io booted screenshot`, `simctl io booted recordVideo`, `simctl ui <udid> appearance dark`, `simctl status_bar <udid> override --time 9:41` | Capture light, dark and video evidence. | macOS CI only. `ci-ios` captures nothing today. |
+| `xcrun simctl io booted screenshot`, `simctl io booted recordVideo`, `simctl ui <udid> appearance dark`, `simctl status_bar <udid> override --time 9:41` | Capture light, dark and video evidence. | macOS CI only. Merged `ci-ios` does not capture screenshots or video. |
 | `XCUIApplication().performAccessibilityAudit()` | Automated accessibility evidence in a UI test. | macOS CI only. iOS 17+ API. |
 | `gh skill preview OWNER/REPO SKILL@SHA` | Read a skill before vendoring. | Works. |
 | `gh skill publish --dry-run <dir>` | Spec check. | Rejects `gh skill` provenance metadata by design. Use on in-house skills only. |
 
 ## Install method
 
-Run on trusted machine. Agent firewall blocks runtime fetch → skills ship
-in repo. Cloud runner does not need `gh skill`.
+Run on trusted machine. Agent firewall blocks runtime fetch. Ship skills in
+repo. Cloud runner does not need `gh skill`.
 
 ```sh
 # standard layout; --dir is required, default is .agents/skills
@@ -177,7 +178,7 @@ on license or size first.
 | Candidate | License | Last commit | Fit | Overlap | Verdict |
 |---|---|---|---|---|---|
 | `github/awesome-copilot` `skills/diagnose-ci-gate` | MIT | 2026-11-03 | L | `ci-doctor` (main), `investigate-first` | **day 1.** PR-level triage. |
-| `mattpocock/skills` `skills/engineering/tdd` | MIT | 2026-12-11 | L | `swift-testing-expert` | **later.** "Confirm seams with the user" blocks unattended runs. Path changed today. |
+| `mattpocock/skills` `skills/engineering/tdd` | MIT | 2026-12-11 | L | `swift-testing-expert` | **later.** "Confirm seams with the user" blocks unattended runs. Path changed on survey date. |
 | `obra/superpowers` `skills/systematic-debugging` | MIT | 2026-11-03 | L | `investigate-first` | **skip.** 283 lines vs 18. |
 | `obra/superpowers` `skills/verification-before-completion` | MIT | 2026-07-23 | L | `verify-and-stop` | **skip.** ~9x size, same job. |
 | `obra/superpowers` `skills/test-driven-development` | MIT | n/c | L | `tdd` | **skip.** 330 lines. |
@@ -196,7 +197,8 @@ on license or size first.
 | `github/awesome-copilot` `skills/github-actions-hardening` | MIT | 2026-06-16 | L | zizmor, actionlint | **later, needs decision.** Same ADR 0005 question as `se-security-reviewer`. Static checks already in CI. |
 | `anthropics/skills` `skills/skill-creator` | Apache-2.0 (dir) | n/c | X | `writing-for-agents` | **skip.** 485 lines plus Claude CLI eval harness. |
 
-Decision-brief skills: none fit `/decide A`. Planner prompt owns the format.
+Decision-brief skills: none fit `/decide A`. Planner prompt owns brief format.
+See [ADR 0014](../decisions/0014-decision-inbox.md) for inbox routing.
 
 ### 6. Efficiency
 
@@ -208,7 +210,10 @@ Decision-brief skills: none fit `/decide A`. Planner prompt owns the format.
 | `caveman-compress` | Apache-2.0 | n/c | X | `writing-for-agents` | **skip.** Sends file text to a model provider; agent has no key. |
 | `agentskills/skills-ref` | Apache-2.0 | n/c | L | none | **skip.** README says demo only. |
 
-## Routing
+## Proposed routing
+
+Research table, not live routing. Use `AGENTS.md` for active routes.
+Uninstalled skills and drafts below grant no authority.
 
 | Task | Use |
 |---|---|
@@ -306,7 +311,7 @@ Nothing found: "No guideline-level issues found".
 - `gh pr edit/comment --attach` with Actions or agent token.
 - Cloud agent reading images from PR bodies or comments. Docs cover images
   in issue descriptions.
-- Cloud agent picking routed skill. Synthetic canary pending.
+- Cloud agent picking routed skill. No synthetic canary evidence here.
 
 ## Critique log
 

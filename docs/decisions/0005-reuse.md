@@ -3,7 +3,7 @@
 Status: Accepted
 
 ## Context
-Reuse maintained tooling without adopting unnecessary process.
+Reuse maintained tools. Skip extra process.
 
 ## Decision
 Prefer Copilot repository configuration, gh-aw and agentics prompts, pinned
@@ -15,4 +15,4 @@ Skip Spec Kit/BMAD ceremony, the awesome-copilot security pack, Periphery,
 macOS-only MCP servers and unlicensed skill packs.
 
 ## Consequences
-Tool selection does not imply installation or verification.
+Selection alone proves neither installation nor verification.

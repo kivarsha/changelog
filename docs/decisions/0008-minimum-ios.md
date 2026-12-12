@@ -3,10 +3,10 @@
 Status: Accepted
 
 ## Context
-The native client needs a starting deployment target.
+Native client needs an initial deployment target.
 
 ## Decision
-Default to iOS 26.0. This is a reversible, two-way-door decision.
+Default to iOS 26.0. Two-way door.
 
 ## Consequences
-Older OS releases are unsupported unless this decision is revisited.
+No support for older OS releases unless this decision changes.

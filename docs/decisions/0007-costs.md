@@ -3,7 +3,7 @@
 Status: Accepted
 
 ## Context
-The factory should avoid unexpected usage costs.
+Avoid surprise factory costs.
 
 ## Decision
 Use the owner's Copilot Business seat and GitHub Free for the public repo.

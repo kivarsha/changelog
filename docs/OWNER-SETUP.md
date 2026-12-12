@@ -103,7 +103,8 @@ digest. Never enter the token in an issue, variable or workflow input.
 
 ## Factory write credentials
 
-The private App `changelog-factory-550690` is installed on `changelog` only.
+The private Changelog Factory App (`changelog-factory`, bot `changelog-factory[bot]`)
+is installed on `changelog` only.
 Keep `FACTORY_APP_ID` (`6178861`), `FACTORY_APP_CLIENT_ID` and the environment
 secret `FACTORY_APP_PRIVATE_KEY` in `factory-write`. Do not grant the App
 ruleset bypass or use a personal access token for these writes.
