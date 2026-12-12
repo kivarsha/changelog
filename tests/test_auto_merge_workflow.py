@@ -13,6 +13,9 @@ TRUSTED = ["factory/invariants", "factory/privacy", "factory/plan-scope", "facto
 ARM = f"pr merge 7 --repo kivarsha/changelog --auto --merge --match-head-commit {SHA}"
 DISARM = "pr merge 7 --repo kivarsha/changelog --disable-auto"
 READY = "pr ready 7 --repo kivarsha/changelog"
+CLOSE = "pr close 7 --repo kivarsha/changelog --comment Closing this draft because Copilot marked the work blocked."
+LINK = {"number": 9, "repository": {"owner": {"login": "kivarsha"}, "name": "changelog"}}
+NOTICE = "Copilot reported blocked work in #7. The issue stays open for manual review."
 LEGACY = {"enabled_by": {"login": "github-actions[bot]"}}
 WORK = [
     {"event": event, "created_at": f"2026-01-01T00:0{i}:00Z", "performed_via_github_app": {"id": 1143301}}
@@ -45,6 +48,7 @@ class AutoMergeWorkflowTests(unittest.TestCase):
         after_ready=None, required=("ci-core", "ci-ios"), after_disarm=None, sweep=(7,), ready_timeline=None,
         pins=(), merge_state="CLEAN", after_arm=None, fail_api="", writer="", ready_runs=None, extra_rules=(),
         ready_rules=None, second_runs=None,
+        links=(), issue=None, issue_comments=(), parked_label_exists=True,
     ):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -60,6 +64,8 @@ class AutoMergeWorkflowTests(unittest.TestCase):
                 "after-disarm": after_disarm or pull | {"auto_merge": None},
                 "merge-state": {"mergeStateStatus": merge_state, "headRefOid": SHA, "baseRefOid": BASE},
                 "after-arm": after_arm or pull | {"state": "closed"},
+                "links": {"closingIssuesReferences": links},
+                "issue": issue or {"state": "open", "labels": []}, "issue-comments": [issue_comments],
             }.items():
                 (root / name).write_text(json.dumps(value))
             if after_checks is not None:
@@ -88,6 +94,11 @@ class AutoMergeWorkflowTests(unittest.TestCase):
                 "case \"$1\" in\n"
                 "  api)\n"
                 "    case \"$*\" in\n"
+                "      *\"issues/9/\"*|*\"issues/9\"|*\"labels/factory%3Aparked\"*) "
+                "[ \"$GH_TOKEN\" = workflow-token ] || exit 1; "
+                "case \"$*\" in *\"--method POST\"*) printf '%s\\n' \"$*\" >> calls ;; "
+                "*\"comments?\"*) cat issue-comments ;; *\"issues/9\") cat issue ;; "
+                "*) [ \"$PARKED_LABEL_EXISTS\" = true ] ;; esac ;;\n"
                 "      *\"commits/\"*\"/pulls\"*) jq -r '.[].number' \"$FIXTURE_ROOT/associated.json\" ;;\n"
                 "      *\"pulls?state=open\"*) printf '%s\\n' \"$SWEEP\" ;;\n"
                 "      *\"issues/7/timeline?per_page=100\") cat timeline ;;\n"
@@ -101,7 +112,11 @@ class AutoMergeWorkflowTests(unittest.TestCase):
                 "elif [ -f ready ]; then cat after-ready; else cat pull.json; fi ;;\n"
                 "      *) echo \"unmatched API: $*\" >&2; exit 1 ;;\n"
                 "    esac ;;\n"
-                "  pr) shift; if [ \"$1\" = view ]; then cat merge-state; exit; fi; "
+                "  label) [ \"$GH_TOKEN\" = workflow-token ] || exit 1; printf '%s\\n' \"$*\" >> calls ;;\n"
+                "  pr) [ \"$GH_TOKEN\" = \"$PR_TOKEN\" ] || exit 1; shift; "
+                "if [ \"$1\" = view ]; then case \"$*\" in "
+                "*'--json closingIssuesReferences') cat links ;; "
+                "*'--json mergeStateStatus,baseRefOid,headRefOid') cat merge-state ;; *) exit 1 ;; esac; exit; fi; "
                 "if [ \"$1\" = checks ]; then [ ! -f after-checks ] || mv after-checks pull.json; "
                 "if [ \"$2\" = 8 ] && [ -f second-runs ]; then mv second-runs runs; fi; "
                 "cat checks; exit 0; fi; printf 'pr %s\\n' \"$*\" >> calls; "
@@ -124,6 +139,10 @@ class AutoMergeWorkflowTests(unittest.TestCase):
                 "USING_APP": str(using_app).lower(), "MIGRATION_VERIFIED": str(verified).lower(),
                 "SWEEP": "\n".join(map(str, sweep)),
                 "FAIL_MERGE": str(failed_merge_state is not None).lower(),
+                "GH_TOKEN": "app-token" if using_app else "workflow-token",
+                "PR_TOKEN": "app-token" if using_app else "workflow-token",
+                "ISSUE_TOKEN": "workflow-token",
+                "PARKED_LABEL_EXISTS": str(parked_label_exists).lower(),
             }
             result = subprocess.run(["bash", "-c", self.script], env=env, capture_output=True, text=True)
             calls = (root / "calls").read_text().splitlines() if (root / "calls").exists() else []
@@ -217,7 +236,6 @@ class AutoMergeWorkflowTests(unittest.TestCase):
         pull = self.eligible_pull(draft=True, assignees=[{"id": 198982749}])
         self.assertEqual(self.execute(pull), (0, [READY, ARM]))
         self.assertEqual(self.execute(pull | {"assignees": []}), (0, []))
-        self.assertEqual(self.execute(pull | {"title": "Blocked: storage"}), (0, []))
         for label in ("factory:parked", "needs:decision", "factory:rejected"):
             self.assertEqual(self.execute(pull | {"labels": [{"name": label}]}), (0, []))
         self.assertEqual(self.execute(pull | {"draft": False, "title": "Blocked: storage",
@@ -227,6 +245,36 @@ class AutoMergeWorkflowTests(unittest.TestCase):
             with self.subTest(change=change):
                 self.assertEqual(self.execute(pull, after_checks=pull | change), (0, []))
                 self.assertEqual(self.execute(pull, after_ready=pull | change | {"draft": False}), (0, [READY]))
+
+    def test_blocked_draft_parks_linked_issue_before_closing_even_on_red_ci(self):
+        pull = self.eligible_pull(draft=True, title="Blocked: storage", assignees=[{"id": 198982749}])
+        for using_app in (True, False):
+            with self.subTest(using_app=using_app):
+                self.assertEqual(self.execute(
+                    pull, conclusion="failure", links=[LINK], parked_label_exists=False, using_app=using_app,
+                ), (0, [
+                    "label create factory:parked --repo kivarsha/changelog",
+                    "api --method POST repos/kivarsha/changelog/issues/9/labels -f labels[]=factory:parked --silent",
+                    f"api --method POST repos/kivarsha/changelog/issues/9/comments -f body={NOTICE} --silent",
+                    CLOSE,
+                ]))
+
+    def test_blocked_draft_only_updates_a_single_open_local_issue(self):
+        pull = self.eligible_pull(draft=True, title="Blocked: storage", user={"id": 198982749, "type": "Bot"})
+        external = LINK | {"repository": {"owner": {"login": "another-repo"}, "name": "changelog"}}
+        for options in ({"links": [external]}, {"links": [LINK, LINK | {"number": 10}]},
+                        {"links": [LINK], "issue": {"state": "closed", "labels": []}}):
+            with self.subTest(options=options):
+                self.assertEqual(self.execute(pull, event_name="schedule", **options), (0, [CLOSE]))
+        self.assertEqual(self.execute(pull, links=[LINK], issue_comments=[{"user": {"id": 41898282}, "body": NOTICE}],
+                                      issue={"state": "open", "labels": [{"name": "factory:parked"}]}), (0, [CLOSE]))
+
+    def test_blocked_closure_respects_author_scope_and_halt(self):
+        pull = self.eligible_pull(draft=True, title="Blocked: storage", assignees=[{"id": 198982749}])
+        for change in ({"assignees": []}, {"labels": [{"name": "factory:halt"}]},
+                       {"head": pull["head"] | {"repo": {"full_name": "fork/changelog"}}}):
+            with self.subTest(change=change):
+                self.assertEqual(self.execute(pull | change, links=[LINK]), (0, []))
 
     def test_ambiguous_session_or_non_green_required_checks_keep_draft(self):
         pull = self.eligible_pull(draft=True, user={"id": 198982749, "type": "Bot"})
