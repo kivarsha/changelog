@@ -1,11 +1,14 @@
 import json
 import os
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
-from scripts.factory.planner import InvalidPlan, admitted, form_requires_decision, parse_comment, parse_plan
+from scripts.factory import decision_inbox as inbox
+from scripts.factory.planner import InvalidPlan, admitted, form_requires_decision, parse_comment, parse_plan, recommendation_letter
 from scripts.factory.planner_followup import decision_brief, published_plan
 
 
@@ -59,6 +62,17 @@ class PlanTests(unittest.TestCase):
         self.assertIn("React to answer. Comment if you need more.", brief)
         self.assertLessEqual(len(brief.split()), 60)
 
+    def test_recommendation_only_resolves_an_explicit_offered_letter_or_exact_option(self):
+        for text, options, expected in (
+            ("A", ["One", "Two"], "A"), ("Choose B: use this", ["One", "Two"], "B"),
+            ("B. Two", ["One", "Two"], "B"), ("Two", ["One", "Two"], "B"),
+            ("C", ["One", "Two"], None), ("Two", ["Two", "Two"], None),
+            ("Avoid both", ["One", "Two"], None), ("I prefer Two", ["One", "Two"], None),
+        ):
+            data = example() | dict(decision_needed=True, question="Which?", options=options, recommendation=text)
+            with self.subTest(text=text, options=options):
+                self.assertEqual(recommendation_letter(parse_plan(json.dumps(data))), expected)
+
     def test_rejects_missing_lens_and_ambiguous_decisions(self):
         cases = []
         missing = example()
@@ -68,6 +82,7 @@ class PlanTests(unittest.TestCase):
             {"decision_needed": True},
             {"risk": "high"},
             {"decision_needed": True, "question": "Which?", "options": ["@all"], "recommendation": "A"},
+            {"decision_needed": True, "question": "Which?", "options": ["B. Later"], "recommendation": "A"},
             {"decision_needed": False, "options": ["Option A"]},
             {"decision_needed": True, "options": ["A", "B", "C", "D"], "recommendation": "A"},
             {"decision_needed": True, "options": ["word " * 60], "recommendation": "A"},
@@ -137,10 +152,10 @@ class PlanTests(unittest.TestCase):
             comments.write_text("[[]]")
             self.assertEqual(subprocess.run(["bash", "-e", "-o", "pipefail", "-c", script],
                                             env=env, capture_output=True).returncode, 0)
-            comments.write_text(json.dumps([[{"user": {"id": 41898282},
-                                              "body": "<!-- factory-decision:v2:42 -->"}]]))
-            self.assertNotEqual(subprocess.run(["bash", "-e", "-o", "pipefail", "-c", script],
-                                               env=env, capture_output=True).returncode, 0)
+            for body in ("<!-- factory-decision:v2:42 -->", inbox.source_body("kivarsha/changelog", 7, 42, 43)):
+                comments.write_text(json.dumps([[{"user": {"id": 41898282}, "body": body}]]))
+                self.assertNotEqual(subprocess.run(["bash", "-e", "-o", "pipefail", "-c", script],
+                                                   env=env, capture_output=True).returncode, 0)
 
     def test_rejects_duplicate_keys_and_large_or_malformed_output(self):
         for raw in ('{"risk":"low","risk":"high"}', "not json", "x" * 16385):
@@ -173,6 +188,92 @@ class PlanTests(unittest.TestCase):
         ):
             with self.subTest(invalid=invalid), self.assertRaises(InvalidPlan):
                 published_plan(invalid, 1)
+
+
+class InboxTests(unittest.TestCase):
+    repo = "example/test"
+    box = {"title": "Decisions", "body": inbox.INBOX_MARKER, "number": 17,
+           "user": {"id": 41898282}, "state": "open"}
+    issue = {"number": 5, "labels": []}
+
+    def setUp(self):
+        self.plan = parse_plan(json.dumps(example() | dict(decision_needed=True, question="Which?",
+                               options=["One", "Two"], recommendation="B")))
+        self.body = inbox.card_body(self.repo, 5, self.plan, 10)
+        self.card = self.comment(17, 15, self.body)
+        self.link = self.comment(5, 16, inbox.source_body(self.repo, 17, 10, 15))
+
+    def comment(self, number, id_, body, age=0):
+        when = (datetime.now(timezone.utc) - timedelta(minutes=age)).isoformat()
+        return {"id": id_, "user": {"id": 41898282}, "created_at": when, "updated_at": when,
+                "body": body, "issue_url": f"https://api.github.com/repos/{self.repo}/issues/{number}"}
+
+    def test_recover_unpinned_inbox_without_creating_a_second_one(self):
+        fake = self.box | {"user": {"id": 6}}
+        with patch.object(inbox, "_gh", side_effect=[json.dumps([[fake], [self.box]]), '{"isPinned":false}', '']) as gh:
+            self.assertEqual(inbox.ensure_inbox(self.repo), self.box)
+        self.assertEqual(gh.call_args.args, ("issue", "pin", "17", "--repo", self.repo))
+        with patch.object(inbox, "_gh", side_effect=[json.dumps([[fake]]), json.dumps(self.box), '{"isPinned":false}', '']) as gh:
+            self.assertEqual(inbox.ensure_inbox(self.repo), self.box)
+            self.assertIn("POST", gh.call_args_list[1].args)
+        for issues in ([self.box, self.box], [self.box | {"state": "closed"}]):
+            with patch.object(inbox, "_gh", return_value=json.dumps([issues])) as gh, self.assertRaises(ValueError):
+                inbox.ensure_inbox(self.repo)
+            gh.assert_called_once()
+
+    def ensure(self, source, cards):
+        return inbox.ensure_card(self.repo, self.box, self.issue, self.plan, 10, source, cards)
+
+    def test_new_card_has_no_ping_and_can_recover_after_either_write(self):
+        self.assertNotIn("@", self.body)
+        self.assertIn("👍 Recommendation: B\n", self.body)
+        self.assertIn("\nSource: https://github.com/example/test/issues/5#issuecomment-10\n\n"
+                      "<!-- factory-decision:v2:10 -->", self.body)
+        with patch.object(inbox, "_post", side_effect=[self.card, self.link]) as post:
+            self.assertEqual(self.ensure([], []), self.card)
+            self.assertEqual([c.kwargs["body"] for c in post.call_args_list], [self.body, self.link["body"]])
+        with patch.object(inbox, "_post", return_value=self.link) as post:
+            self.assertEqual(self.ensure([], [self.card]), self.card)
+            post.assert_called_once_with("repos/example/test/issues/5/comments", body=self.link["body"])
+        with patch.object(inbox, "_post") as post:
+            self.assertEqual(self.ensure([self.link], [self.card]), self.card)
+            post.assert_not_called()
+
+    def test_suspect_card_or_link_never_produces_another_card(self):
+        collapsed = self.card | {"body": "✅ Decided: B (2026-01-03)\n\n<!-- factory-decision:v2:10 -->",
+                                 "updated_at": "later"}
+        with patch.object(inbox, "_post") as post:
+            self.assertEqual(self.ensure([self.link], [collapsed]), collapsed)
+            for source, cards in (
+                ([], [collapsed]), ([], [self.card | {"updated_at": "later"}]), ([self.link], []),
+                ([self.link | {"updated_at": "later"}], [self.card]), ([], [self.card, self.card]),
+                ([self.link | {"body": self.link["body"].replace("#issuecomment-15", "#issuecomment-55")}], [self.card]),
+                ([], [self.card | {"body": self.body.replace("Which?", "Altered?")}]),
+                ([self.comment(5, 16, "<!-- factory-decision:v2:10 -->")], []),
+            ):
+                with self.subTest(source=source, cards=cards), self.assertRaises(ValueError):
+                    self.ensure(source, cards)
+            post.assert_not_called()
+
+    def test_single_delayed_batch_and_immediate_urgent_notice(self):
+        other = self.issue | {"number": 6}
+        young = self.comment(17, 18, self.body)
+        old = self.comment(17, 15, self.body, age=31)
+        with patch.object(inbox, "_post") as post:
+            inbox.notify(self.repo, self.box, [(other, young)], [])
+            post.assert_not_called()
+            waiting = [(other, young), (self.issue, old)]
+            inbox.notify(self.repo, self.box, waiting, [])
+            post.assert_called_once()
+            notice = self.comment(17, 19, post.call_args.kwargs["body"])
+            self.assertEqual(notice["body"].count("@kivarsha"), 1)
+            self.assertIn("issues/17#issuecomment-18", notice["body"])
+            self.assertIn("issues/17#issuecomment-15", notice["body"])
+            inbox.notify(self.repo, self.box, waiting, [notice])
+            self.assertEqual(post.call_count, 1)
+            for label in ("urgent", "blocking"):
+                inbox.notify(self.repo, self.box, [(other | {"labels": [{"name": label}]}, young)], [])
+            self.assertEqual(post.call_count, 3)
 
 
 if __name__ == "__main__":

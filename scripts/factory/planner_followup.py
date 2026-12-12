@@ -12,9 +12,8 @@ from scripts.factory.planner import InvalidPlan, form_requires_decision, parse_c
 
 
 def decision_brief(plan, comment_id):
-    if not plan.decision_needed:
-        raise InvalidPlan("invalid plan")
-    if not isinstance(comment_id, int) or comment_id <= 0:
+    """Reconstruct a legacy source brief for read-only verification."""
+    if not plan.decision_needed or type(comment_id) is not int or comment_id <= 0:
         raise InvalidPlan("invalid plan")
     options = "\n".join(
         f"{emoji} {letter}. {text}"
@@ -67,9 +66,8 @@ def main():
         raise InvalidPlan("sensitive idea requires a decision")
     input_hash = hashlib.sha256(original_body.encode("utf-8")).hexdigest()
     title_hash = hashlib.sha256(original_title.encode("utf-8")).hexdigest()
-    if plan.decision_needed:
-        with open(os.path.join(os.environ["RUNNER_TEMP"], "decision-brief.txt"), "w", encoding="utf-8") as brief:
-            brief.write(decision_brief(plan, comment_id))
+    if plan.decision_needed and plan.recommendation not in tuple("ABC"[:len(plan.options)]):
+        raise InvalidPlan("new decision needs a recommended option letter")
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
         output.write(f"decision_needed={'true' if plan.decision_needed else 'false'}\n")
         output.write(f"input_hash={input_hash}\n")

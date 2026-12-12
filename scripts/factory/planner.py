@@ -57,6 +57,17 @@ class Plan:
     recommendation: str
 
 
+def recommendation_letter(plan):
+    """Resolve a published recommendation without guessing from its prose."""
+    text = plan.recommendation
+    labels = "ABC"[:len(plan.options)]
+    prefix = re.match(r"^(?:Choose )?([ABC])(?:$|[.):](?:\s|$)|\s+[-–—]\s+)", text)
+    if prefix:
+        return prefix[1] if prefix[1] in labels else None
+    matches = [label for label, option in zip(labels, plan.options) if option == text]
+    return matches[0] if len(matches) == 1 else None
+
+
 def _object(pairs: list[tuple[str, object]]) -> dict[str, object]:
     result: dict[str, object] = {}
     for key, value in pairs:
@@ -104,6 +115,10 @@ def parse_plan(raw: str) -> Plan:
             raise InvalidPlan("invalid plan")
         if any("@" in value or "\n" in value or "\r" in value for value in (question, *options, recommendation)):
             raise InvalidPlan("invalid plan")
+        for letter, option in zip("ABC", options):
+            prefix = re.match(r"^([ABC])[.:)]\s+", option)
+            if prefix and prefix[1] != letter:
+                raise InvalidPlan("option label does not match its position")
         if len(" ".join((question, *options, recommendation)).split()) + 2 * len(options) + 18 > 60:
             raise InvalidPlan("invalid plan")
     elif question or options or recommendation:
