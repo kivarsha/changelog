@@ -81,7 +81,6 @@ jobs:
               [$comments[] | select(.user.login == "kivarsha" and .created_at == .updated_at and
                 .created_at > $briefs[0].created_at and .body == "/reject")] as $rejections |
               ($issue.state == "open" and ($issue | has("pull_request") | not) and
-                ([$issue.labels[].name] | index("needs:decision") != null) and
                 ($plans | length == 1) and ($briefs | length == 1) and
                 $plan.decision_needed == true and ($plan.options | type == "array" and length >= 1 and length <= 3) and
                 $comment.created_at == $comment.updated_at and $comment.created_at > $briefs[0].created_at and

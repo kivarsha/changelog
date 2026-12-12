@@ -24,7 +24,7 @@ class CommandAcknowledgmentTests(unittest.TestCase):
         cls.script = cls.job["steps"][0]["run"]
 
     def run_ack(self, body="/decide A", *, edited=False, enabled=False, existing=False, outsider=False,
-                conflicting=False, inbox=False, linked=False):
+                conflicting=False, inbox=False, linked=False, made=False):
         plan = example() | {"decision_needed": True, "options": ["One", "Two"]}
         timestamp = "2026-01-03T00:00:00Z"
         comment = {"id": 90, "user": {"login": "other" if outsider else "kivarsha"},
@@ -48,7 +48,7 @@ class CommandAcknowledgmentTests(unittest.TestCase):
             root = Path(directory)
             (root / "comment").write_text(json.dumps(comment))
             (root / "pages").write_text(json.dumps([comments]))
-            issue = {"state": "open", "labels": [{"name": "needs:decision"}]}
+            issue = {"state": "open", "labels": [{"name": "decision:made" if made else "needs:decision"}]}
             if inbox:
                 issue.update(user={"id": 41898282}, body="<!-- factory-decisions-inbox:v1 -->")
             (root / "issue").write_text(json.dumps(issue))
@@ -108,3 +108,8 @@ class CommandAcknowledgmentTests(unittest.TestCase):
             self.assertEqual(status, 0)
             self.assertIn("content=eyes", log)
             self.assertNotIn("body=", log)
+
+    def test_legacy_ack_survives_label_reconciliation(self):
+        status, log = self.run_ack(made=True)
+        self.assertEqual(status, 0)
+        self.assertIn("content=+1", log)
