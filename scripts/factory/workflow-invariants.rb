@@ -6,7 +6,7 @@ require "open3"
 require "yaml"
 
 module FactoryWorkflowInvariants
-  CONTROL_PLANE = %r{\A(?:CODEOWNERS\z|\.gitleaks[^/]*\z|\.swiftlint[^/]*\z|(?:[^/]+/)*factory\.(?:json|ya?ml)\z|config/factory/|scripts/(?:factory/|repo-settings/|install-ci-tools\.sh\z)|\.github/|tests/(?:workflow_invariants_test\.rb|test_(?:assignment_isolation|auto_merge_workflow|canary_probe|ci_concurrency|command_acks|decisions|factory_assignment|diff_inventory|grant|guardrail_report|planner|privacy|register_merge_app|repo_settings|trusted_[^/]+|watchdog)\.py)\z)}i.freeze
+  CONTROL_PLANE = %r{\A(?:CODEOWNERS\z|\.gitleaks[^/]*\z|\.swiftlint[^/]*\z|(?:[^/]+/)*factory\.(?:json|ya?ml)\z|config/factory/|scripts/|\.github/|tests/(?:workflow_invariants_test\.rb|test_(?:assignment_isolation|auto_merge_workflow|canary_probe|ci_concurrency|command_acks|decisions|factory_assignment|diff_inventory|grant|guardrail_report|planner|privacy|register_merge_app|repo_settings|trusted_[^/]+|watchdog)\.py)\z)}i.freeze
   REQUIRED_JOBS = { ".github/workflows/ci.yml" => %w[ci-core], ".github/workflows/ci-ios.yml" => %w[ci-ios] }.freeze
   LEVELS = { "none" => 0, "read" => 1, "write" => 2 }.freeze
 
@@ -92,9 +92,27 @@ module FactoryWorkflowInvariants
       (events.is_a?(Hash) && events.key?("workflow_run"))
   end
 
+  def self.workflow_run_only?(events)
+    events == "workflow_run" || events == ["workflow_run"] ||
+      (events.is_a?(Hash) && events.keys == ["workflow_run"])
+  end
+
+  def self.preserves_preflight?(workflow, original)
+    core = workflow.dig("jobs", "ci-core")
+    base_core = original.dig("jobs", "ci-core")
+    return false unless core.is_a?(Hash) && base_core.is_a?(Hash) && core["steps"].is_a?(Array)
+
+    # Execution settings can suppress the guard even when its script stays intact.
+    execution = %w[needs runs-on container services strategy defaults env]
+    workflow.slice("defaults", "env") == original.slice("defaults", "env") &&
+      workflow.dig("jobs", "ci-preflight") == original.dig("jobs", "ci-preflight") &&
+      core.slice(*execution) == base_core.slice(*execution) &&
+      core["steps"].first == base_core.fetch("steps").first
+  end
+
   def self.validate(path, text, base_text, trusted_environments)
     workflow = parse(text)
-    check_keys(workflow, %w[on jobs permissions])
+    check_keys(workflow, %w[on jobs permissions defaults env])
     events = workflow.fetch("on", workflow[true])
     check_keys(events, %w[pull_request pull_request_target workflow_run push]) if events.is_a?(Hash)
     raise ArgumentError, "ambiguous workflow events" if workflow.key?("on") && workflow.key?(true)
@@ -108,6 +126,9 @@ module FactoryWorkflowInvariants
 
     if REQUIRED_JOBS.key?(path) && base_text
       original = parse(base_text)
+      if path == ".github/workflows/ci.yml" && original.fetch("jobs").key?("ci-preflight") && !preserves_preflight?(workflow, original)
+        errors << "#{path}: preserve protected preflight and its prerequisite success guard"
+      end
       base_events = original.fetch("on", original[true])
       if base_events.is_a?(Hash) && base_events.key?("pull_request")
         errors << "#{path}: preserve required pull request trigger" unless
@@ -121,10 +142,11 @@ module FactoryWorkflowInvariants
     errors << "#{path}: top-level secret reference" if secret_reference?(workflow.reject { |key, _| key == "jobs" })
     jobs.each do |name, job|
       raise ArgumentError, "job must be a mapping" unless job.is_a?(Hash)
-      check_keys(job, %w[name if continue-on-error steps permissions secrets environment uses])
+      check_keys(job, %w[name if needs continue-on-error steps permissions secrets environment uses runs-on container services strategy defaults env])
       if REQUIRED_JOBS.fetch(path, []).include?(name)
         errors << "#{path}: required job renamed or skippable" unless job.fetch("name", name) == name &&
-          [nil, "always()", "${{ always() }}"].include?(job["if"]) && job.fetch("continue-on-error", false) == false
+          ((!job.key?("needs") && !job.key?("if")) || ["always()", "${{ always() }}"].include?(job["if"])) &&
+          job.fetch("continue-on-error", false) == false
       end
 
       effective = job.key?("permissions") ? permissions(job["permissions"]) : root_permissions
@@ -160,8 +182,10 @@ module FactoryWorkflowInvariants
 
           options = step["with"].is_a?(Hash) ? step["with"] : {}
           check_keys(options, %w[ref repository])
+          trusted_ref = ["main", "${{ github.workflow_sha }}"].include?(options["ref"]) ||
+            (workflow_run_only?(events) && options["ref"] == "${{ github.sha }}")
           errors << "#{path}: workflow_run checkout must use protected policy" unless
-            ["main", "${{ github.workflow_sha }}"].include?(options["ref"]) && !options.key?("repository")
+            trusted_ref && !options.key?("repository")
         end
       end
       if target_event?(workflow) || workflow_run_event?(workflow)

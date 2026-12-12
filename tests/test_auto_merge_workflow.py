@@ -8,6 +8,24 @@ import unittest
 
 WORKFLOW = Path(__file__).resolve().parents[1] / ".github/workflows/factory-auto-merge.yml"
 SHA = "a" * 40
+BASE = "b" * 40
+NAMES = ["factory/invariants", "factory/privacy", "factory/plan-scope", "factory/review"]
+DISABLE = "pr merge 7 --repo kivarsha/changelog --disable-auto"
+
+
+def rules(pins):
+    return [[{"type": "required_status_checks", "parameters": {
+        "required_status_checks": [{"context": name, "integration_id": pin} for name, pin in pins],
+    }}]]
+
+
+def bound_runs():
+    return {
+        name: {"total_count": 1, "check_runs": [{
+            "name": name, "app": {"id": 123}, "head_sha": SHA, "conclusion": "success",
+            "status": "completed", "external_id": f"factory:v1:7:{BASE}:{SHA}",
+        }]} for name in NAMES
+    }
 
 
 class AutoMergeWorkflowTests(unittest.TestCase):
@@ -23,10 +41,19 @@ class AutoMergeWorkflowTests(unittest.TestCase):
     def execute(
         self, pull, *, run_sha=SHA, conclusion="success", event_name="workflow_run",
         event_pull_requests=None, associated_prs=None, failed_merge_state=None,
+        rule_pages=None, runs=None, live=None, merge_state="CLEAN", after_enable=None,
     ):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "pull.json").write_text(json.dumps(pull))
+            (root / "live.json").write_text(json.dumps(live or (pull | {"auto_merge": None})))
+            (root / "after-enable.json").write_text(json.dumps(after_enable or (pull | {"state": "closed"})))
+            (root / "merge-state.json").write_text(json.dumps({
+                "mergeStateStatus": merge_state, "baseRefOid": BASE, "headRefOid": SHA,
+            }))
+            (root / "rules.json").write_text(json.dumps(
+                rules([("ci-ios", 15368), ("ci-core", 15368)]) if rule_pages is None else rule_pages))
+            (root / "runs.json").write_text(json.dumps(runs))
             (root / "after.json").write_text(json.dumps(failed_merge_state or pull))
             (root / "associated.json").write_text(json.dumps(associated_prs or [{"number": 7}]))
             event = {}
@@ -43,12 +70,21 @@ class AutoMergeWorkflowTests(unittest.TestCase):
                 "case \"$1\" in\n"
                 "  api)\n"
                 "    case \"$*\" in\n"
+                "      *rules/branches/main) cat \"$FIXTURE_ROOT/rules.json\" ;;\n"
+                "      'api apps/github-actions') echo '{\"id\":15368}' ;;\n"
+                "      *'/check-runs?check_name=factory/'*'&app_id=123&filter=latest&per_page=100') "
+                "        name=${2#*check_name=}; name=${name%%&*}; jq -ec --arg n \"$name\" '.[$n]' \"$FIXTURE_ROOT/runs.json\" ;;\n"
                 "      *\"commits/\"*\"/pulls\"*) jq -r '.[].number' \"$FIXTURE_ROOT/associated.json\" ;;\n"
                 "      *\"pulls?state=open\"*) printf '7\\n' ;;\n"
-                "      *\"pulls/7\"*) if [ -f \"$FIXTURE_ROOT/failed\" ]; then cat \"$FIXTURE_ROOT/after.json\"; else cat \"$FIXTURE_ROOT/pull.json\"; fi ;;\n"
+                "      *\"pulls/\"*) if [ -f \"$FIXTURE_ROOT/failed\" ]; then cat \"$FIXTURE_ROOT/after.json\"; "
+                "elif [ -f \"$FIXTURE_ROOT/enabled\" ]; then cat \"$FIXTURE_ROOT/after-enable.json\"; "
+                "elif [ -f \"$FIXTURE_ROOT/fetched\" ]; then cat \"$FIXTURE_ROOT/live.json\"; "
+                "else touch \"$FIXTURE_ROOT/fetched\"; cat \"$FIXTURE_ROOT/pull.json\"; fi ;;\n"
                 "      *) echo \"unmatched API: $*\" >&2; exit 1 ;;\n"
                 "    esac ;;\n"
-                "  pr) shift; printf 'pr %s\\n' \"$*\" >> \"$FIXTURE_ROOT/calls\"; "
+                "  pr) shift; if [ \"$1\" = view ]; then cat \"$FIXTURE_ROOT/merge-state.json\"; exit; fi; "
+                "printf 'pr %s\\n' \"$*\" >> \"$FIXTURE_ROOT/calls\"; "
+                "case \"$*\" in *'--match-head-commit'*) touch \"$FIXTURE_ROOT/enabled\";; esac; "
                 "if [ \"$FAIL_MERGE\" = true ]; then touch \"$FIXTURE_ROOT/failed\"; exit 1; fi ;;\n"
                 "  *) exit 1 ;;\n"
                 "esac\n"
@@ -68,7 +104,7 @@ class AutoMergeWorkflowTests(unittest.TestCase):
 
     def eligible_pull(self, **overrides):
         pull = {
-            "state": "open", "base": {"ref": "main"}, "head": {
+            "state": "open", "base": {"ref": "main", "sha": BASE}, "head": {
                 "sha": SHA, "repo": {"full_name": "kivarsha/changelog"},
             },
             "draft": False, "labels": [],
@@ -140,6 +176,65 @@ class AutoMergeWorkflowTests(unittest.TestCase):
         self.assertIn("workflow_run:", source)
         self.assertIn("schedule:", source)
         self.assertNotIn("actions/checkout", source)
+
+    def hardened(self, **kwargs):
+        return self.execute(
+            self.eligible_pull(auto_merge={"enabled_by": "owner"}), event_name=kwargs.pop("event_name", "schedule"),
+            rule_pages=kwargs.pop("rule_pages", rules(zip(NAMES, [123] * 4))),
+            runs=kwargs.pop("runs", bound_runs()), **kwargs,
+        )
+
+    def test_active_rules_merge_bound_pr_immediately_with_expected_head(self):
+        status, calls = self.hardened()
+        self.assertEqual(status, 0)
+        self.assertEqual(calls, [
+            DISABLE, f"pr merge 7 --repo kivarsha/changelog --auto --merge --match-head-commit {SHA}",
+        ])
+
+    def test_second_pr_on_same_head_cannot_reuse_bound_results(self):
+        status, calls = self.hardened(event_name="workflow_run", event_pull_requests=[{"number": 8}])
+        self.assertEqual(status, 0)
+        self.assertEqual(calls, ["pr merge 8 --repo kivarsha/changelog --disable-auto"])
+
+    def test_incomplete_ambiguous_or_untrusted_rules_withdraw_request(self):
+        for pins in ([(NAMES[0], 123)], list(zip(NAMES, [123, 123, 123, 124])),
+                     list(zip(NAMES, [15368] * 4)), list(zip(NAMES, [None] * 4)),
+                     list(zip(NAMES, [123] * 4)) + [(NAMES[0], 123)]):
+            with self.subTest(pins=pins):
+                status, calls = self.hardened(rule_pages=rules(pins))
+                self.assertNotEqual(status, 0)
+                self.assertEqual(calls, [DISABLE])
+        status, calls = self.hardened(rule_pages={"message": "unavailable"})
+        self.assertNotEqual(status, 0)
+        self.assertEqual(calls, [DISABLE])
+
+    def test_active_rules_withdraw_request_on_missing_invalid_or_stale_runs(self):
+        name = NAMES[-1]
+        for fields in ({"app": {"id": 124}}, {"head_sha": "c" * 40}, {"conclusion": "failure"},
+                       {"external_id": f"factory:v1:7:{SHA}:{SHA}"}, {"status": "in_progress"}):
+            with self.subTest(fields=fields):
+                runs = bound_runs()
+                runs[name]["check_runs"][0].update(fields)
+                self.assertEqual(self.hardened(runs=runs), (0, [DISABLE]))
+        for response in ({"check_runs": [], "total_count": 0}, {"check_runs": [], "total_count": 2}):
+            self.assertEqual(self.hardened(runs=bound_runs() | {name: response}), (0, [DISABLE]))
+        status, calls = self.hardened(runs={})
+        self.assertNotEqual(status, 0)
+        self.assertEqual(calls, [DISABLE])
+
+    def test_active_rules_recheck_live_revision_and_eligibility(self):
+        for fields in ({"base": {"ref": "main", "sha": "c" * 40}}, {"labels": [{"name": "factory:halt"}]}):
+            with self.subTest(fields=fields):
+                self.assertEqual(self.hardened(live=self.eligible_pull(**fields)), (0, [DISABLE]))
+        for state in ("BLOCKED", "BEHIND", "UNKNOWN"):
+            self.assertEqual(self.hardened(merge_state=state), (0, [DISABLE]))
+
+    def test_merge_that_ends_up_queued_is_withdrawn(self):
+        status, calls = self.hardened(after_enable=self.eligible_pull(auto_merge={"enabled_by": "owner"}))
+        self.assertEqual(status, 0)
+        self.assertEqual(calls, [
+            DISABLE, f"pr merge 7 --repo kivarsha/changelog --auto --merge --match-head-commit {SHA}", DISABLE,
+        ])
 
 
 if __name__ == "__main__":

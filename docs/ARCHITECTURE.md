@@ -62,15 +62,19 @@ Merges made with workflow token may not trigger push workflow, so six-hour
 sweep builds latest unbuilt `main` revision. Intermediate merges can batch
 into that artifact.
 
-The trusted factory workflow runs from `main` after PR CI. It compares
-complete Git trees by object ID, reads changed blobs as text and runs
-protected policy. It never checks out a PR, runs its scripts, or downloads
+Both trusted-check jobs run the same `main` revision after PR CI. The evaluator
+compares complete Git trees by object ID, reads changed blobs as text and runs
+protected policy. Neither job checks out a PR, runs its scripts, or downloads
 its artifacts. Unsupported inputs (including binary files, symlinks,
 truncated responses, over 200 paths or over 2 MiB of changed blobs) fail
-closed. A separate job rechecks the live PR and publishes results on its
+closed. The publishing job rechecks the live PR and posts results on its
 head with the checks-only App. Control-plane diffs go to review only after
 the other three checks pass. Neither model receives credentials or the
-privacy denylist.
+privacy denylist. Each round asks both model families for Blockers. A
+missing or invalid verdict cannot pass. The App records each round before
+inference; a second unsuccessful round sends the owner a decision brief.
+After merge, the owner gets a guardrail summary on the PR and in the weekly
+digest, including assignment-secret allowlist changes.
 
 For `factory/plan-scope`, link exactly one open plan issue using GitHub’s
 closing-issue link. On that issue, the owner posts one unedited comment:
@@ -89,8 +93,12 @@ Rerun the PR’s CI after approval. Each evaluation checks the seven-day
 approval window and binds the result to the current base and head.
 
 The owner must install the App and verify the source-pinned, strict ruleset
-with a synthetic PR. A passing check is a snapshot: expiry or a later
-issue edit does not revoke a published result at merge time. Keep ADR 0010’s
+with a synthetic PR. Once the rules are active, factory auto-merge checks the
+issuer and the PR number, base and head recorded in each result. A green
+result from another PR with the same commit is insufficient. Only a `CLEAN`
+PR gets a head-matched native merge request; pending requests are withdrawn.
+GitHub’s manual merge UI checks the commit, not this PR binding. A passing result is a
+snapshot: expiry or a later issue edit does not revoke it. Keep ADR 0010’s
 residual risk until enforcement is verified. Signing and TestFlight follow
 public hardening.
 

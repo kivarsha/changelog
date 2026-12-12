@@ -87,12 +87,25 @@ and [inference](https://github.github.com/gh-aw/reference/auth/#copilot_github_t
    or logs, and paste it at the hidden terminal prompt. Install the App only
    on this repository. The helper sends the key directly to the `factory`
    environment. The phone and GitHub registration flow is not yet verified.
-4. Instead of editing the ruleset in the browser, the owner can review
+4. Pause the merge workflow, let any running reconciliations finish, and
+   cancel native auto-merge requests on open PRs before changing the rules.
+   Instead of editing the ruleset in the browser, the owner can review
    `scripts/repo-settings/apply.sh` and run its `rules` phase with the
    independently verified numeric `FACTORY_APP_ID`. It keeps unrelated
    required contexts and their issuers. Run
    `bash scripts/repo-settings/verify.sh rules` with the same App ID after
    either setup path. Confirm GitHub blocks stale or wrong-source results
-   before enabling merges. The settings scripts do not prove this behavior.
+   before re-enabling the workflow. The settings scripts do not prove this behavior.
+5. Once `main` requires any of `factory/invariants`, `factory/privacy`,
+   `factory/plan-scope` or `factory/review`, the workflow expects all four
+   from the same dedicated App. Test with two synthetic PRs that share a
+   head: only the PR named in all four successful check runs should merge.
+   Keep strict CI checks and the no-bypass rule in place. Leave merge queues
+   off. The workflow requests native merge only for a `CLEAN` PR and cancels
+   any request it finds still pending. GitHub checks the expected head at
+   merge; the base, labels and check results can change after the workflow's
+   last read. A manual merge or another merger does not verify this PR binding.
+   If reconciliation or cancellation fails, inspect open PRs for pending
+   auto-merge requests before resuming.
 
 Signing credentials, App Store Connect and TestFlight setup follow hardening.

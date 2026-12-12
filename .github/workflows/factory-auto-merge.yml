@@ -15,6 +15,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
+      checks: read
       contents: write
       pull-requests: write
     steps:
@@ -45,57 +46,170 @@ jobs:
               ;;
           esac
 
-          merge_or_closed() {
-            if gh pr merge "$number" --repo "$GH_REPO" "$@"; then
-              return 0
-            fi
-            current="$(gh api "repos/$GH_REPO/pulls/$number")"
-            if [ "$(jq -r '.state' <<<"$current")" = closed ]; then
-              echo "PR #$number closed during reconciliation."
-              return 0
-            fi
-            echo "::error::Failed to reconcile open PR #$number."
-            return 1
-          }
+          PR_NUMBERS="$numbers" python3 -I - <<'PY'
+          import json
+          import os
+          import re
+          import subprocess
+          import sys
 
-          while IFS= read -r number; do
-            [ -n "$number" ] || continue
-            [[ "$number" =~ ^[1-9][0-9]*$ ]]
-            current=""
-            pull="$(gh api "repos/$GH_REPO/pulls/$number")"
-            if [ "$(jq -r '.state == "open" and .base.ref == "main"' <<<"$pull")" != true ]; then
-              continue
-            fi
-            if [ "$EVENT_NAME" = workflow_run ] &&
-               [ "$(jq -r '.head.sha' <<<"$pull")" != "$RUN_SHA" ]; then
-              echo "PR #$number has advanced beyond this CI run; skipping."
-              continue
-            fi
-            auto_requested="$(jq -r '.auto_merge != null' <<<"$pull")"
-            if [ "$EVENT_NAME" = workflow_run ] && [ "$auto_requested" = true ]; then
-              merge_or_closed --disable-auto
-              if [ -n "${current:-}" ] && [ "$(jq -r '.state' <<<"$current")" = closed ]; then
-                continue
-              fi
-              auto_requested=false
-            fi
-            eligible="$(jq -r --arg repo "$GH_REPO" --argjson allowed "$ALLOWED_AUTHORS" '
-              . as $pr | ([.labels[].name]) as $labels |
-              .head.repo.full_name == $repo and .draft == false and
-              ($labels | index("factory:halt") == null) and
-              (if $pr.user.id == 49699333 then
-                ($labels | index("factory:dependabot-ready") != null and
-                 index("factory:major-pending") == null and index("needs:decision") == null)
-               else
-                (($allowed | index($pr.user.login)) != null or
-                 ($pr.user.type == "Bot" and $pr.user.id == 198982749))
-               end)
-            ' <<<"$pull")"
-            if [ "$eligible" = true ]; then
-              if [ "$EVENT_NAME" != workflow_run ] || [ "$RUN_CONCLUSION" = success ]; then
-                merge_or_closed --auto --merge
-              fi
-            elif [ "$auto_requested" = true ]; then
-              merge_or_closed --disable-auto
-            fi
-          done <<<"$numbers"
+          repo = os.environ["GH_REPO"]
+          ci_event = os.environ["EVENT_NAME"] == "workflow_run"
+          contexts = {f"factory/{name}" for name in ("invariants", "privacy", "plan-scope", "review")}
+
+          def gh(*args):
+              return subprocess.check_output(["gh", *args], text=True)
+
+          def api(path, *args):
+              return json.loads(gh("api", *args, f"repos/{repo}/{path}"))
+
+          def issuer():
+              pages = api("rules/branches/main", "--paginate", "--slurp")
+              if not isinstance(pages, list) or not pages or not all(isinstance(p, list) for p in pages):
+                  raise ValueError("Invalid rule listing")
+              pins = {}
+              merge_queue = False
+              for page in pages:
+                  for rule in page:
+                      if not isinstance(rule["type"], str) or not rule["type"]:
+                          raise ValueError("Invalid rule")
+                      if rule["type"] == "merge_queue":
+                          merge_queue = True
+                      if rule["type"] != "required_status_checks":
+                          continue
+                      checks = rule["parameters"]["required_status_checks"]
+                      if not isinstance(checks, list):
+                          raise ValueError("Invalid required checks")
+                      for check in checks:
+                          name = check["context"]
+                          if not isinstance(name, str) or not name:
+                              raise ValueError("Invalid context")
+                          if name in contexts:
+                              pin = check["integration_id"]
+                              if name in pins or type(pin) is not int or pin <= 0:
+                                  raise ValueError("Ambiguous check source")
+                              pins[name] = pin
+              if not pins:
+                  return None
+              actions = json.loads(gh("api", "apps/github-actions"))["id"]
+              if (merge_queue or type(actions) is not int or actions <= 0 or pins.keys() != contexts
+                      or len(set(pins.values())) != 1 or actions in pins.values()):
+                  raise ValueError("Invalid factory issuer")
+              return next(iter(pins.values()))
+
+          def eligible(pr):
+              labels = {label["name"] for label in pr["labels"]}
+              if (pr["state"] != "open" or pr["base"]["ref"] != "main" or pr["draft"] is not False
+                      or (pr["head"]["repo"] or {}).get("full_name") != repo or "factory:halt" in labels):
+                  return False
+              user = pr["user"]
+              if user["id"] == 49699333:
+                  return "factory:dependabot-ready" in labels and not labels & {"factory:major-pending", "needs:decision"}
+              allowed = json.loads(os.environ["ALLOWED_AUTHORS"])
+              if not isinstance(allowed, list) or not all(isinstance(login, str) for login in allowed):
+                  raise ValueError("Invalid allowlist")
+              return user["login"] in allowed or (user["type"] == "Bot" and user["id"] == 198982749)
+
+          def change_auto(number, *flags):
+              try:
+                  gh("pr", "merge", number, "--repo", repo, *flags)
+                  return True
+              except subprocess.CalledProcessError:
+                  if api(f"pulls/{number}")["state"] == "closed":
+                      return False
+                  raise
+
+          def checks_ready(number, base, head, app):
+              if not all(re.fullmatch(r"[0-9a-f]{40}", sha) for sha in (base, head)):
+                  raise ValueError("Invalid revision")
+              binding = f"factory:v1:{number}:{base}:{head}"
+              for name in sorted(contexts):
+                  result = api(f"commits/{head}/check-runs?check_name={name}&app_id={app}&filter=latest&per_page=100")
+                  runs = result["check_runs"]
+                  if type(result["total_count"]) is not int or result["total_count"] != 1 or len(runs) != 1:
+                      return False
+                  run = runs[0]
+                  if (run["name"] != name or type(run["app"]["id"]) is not int
+                          or run["app"]["id"] != app or run["head_sha"] != head
+                          or run["status"] != "completed" or run["conclusion"] != "success"
+                          or run["external_id"] != binding):
+                      return False
+              return True
+
+          def reconcile(number, app):
+              path = f"pulls/{number}"
+              try:
+                  pr = api(path)
+                  if pr["state"] == "closed" or pr["base"]["ref"] != "main":
+                      return
+                  if pr["state"] != "open":
+                      raise ValueError("Invalid pull request state")
+                  queued = pr["auto_merge"] is not None
+              except failures:
+                  if app is not None:
+                      change_auto(number, "--disable-auto")
+                  raise
+              if app is not None and queued:
+                  if not change_auto(number, "--disable-auto"):
+                      return
+                  queued = False
+              if app == "unknown":
+                  return
+              head = pr["head"]["sha"]
+              if ci_event and head != os.environ["RUN_SHA"]:
+                  return
+              if ci_event and queued:
+                  if not change_auto(number, "--disable-auto"):
+                      return
+                  queued = False
+              if not eligible(pr):
+                  if queued:
+                      change_auto(number, "--disable-auto")
+                  return
+              if ci_event and os.environ["RUN_CONCLUSION"] != "success":
+                  return
+              if app is None:
+                  change_auto(number, "--auto", "--merge")
+                  return
+              base = pr["base"]["sha"]
+              if not checks_ready(number, base, head, app):
+                  return
+              live = api(path)
+              if live["state"] == "open" and live["auto_merge"] is not None:
+                  change_auto(number, "--disable-auto")
+                  return
+              if (not eligible(live) or live["base"]["sha"] != base or live["head"]["sha"] != head):
+                  return
+              state = json.loads(gh("pr", "view", number, "--repo", repo,
+                                    "--json", "mergeStateStatus,baseRefOid,headRefOid"))
+              if state["mergeStateStatus"] != "CLEAN" or state["baseRefOid"] != base or state["headRefOid"] != head:
+                  return
+              try:
+                  change_auto(number, "--auto", "--merge", "--match-head-commit", head)
+                  after = api(path)
+                  if after["state"] == "closed" or after["auto_merge"] is None:
+                      return
+              except failures:
+                  change_auto(number, "--disable-auto")
+                  raise
+              change_auto(number, "--disable-auto")
+
+          failures = (ValueError, KeyError, TypeError, AttributeError, IndexError, subprocess.CalledProcessError)
+          failed = False
+          try:
+              app = issuer()
+          except failures:
+              print("::error::Cannot verify active main rules; withdrawing native auto-merge requests.")
+              app = "unknown"
+              failed = True
+          for number in os.environ["PR_NUMBERS"].splitlines():
+              if not re.fullmatch(r"[1-9][0-9]*", number):
+                  failed = True
+                  continue
+              try:
+                  reconcile(number, app)
+              except failures:
+                  print(f"::error::Failed to reconcile PR #{number}.")
+                  failed = True
+          sys.exit(int(failed))
+          PY

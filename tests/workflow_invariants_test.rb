@@ -35,6 +35,28 @@ class WorkflowInvariantsTest < Minitest::Test
     refute_empty FactoryWorkflowInvariants.validate(".github/workflows/ci-ios.yml", BASE.sub("ci-ios:", "other:"), BASE, [])
   end
 
+  def test_required_job_with_dependencies_must_run_after_failed_or_skipped_jobs
+    with_needs = BASE.sub("ci-core:", "ci-core:\n    needs: ci-ios")
+    refute_empty check(with_needs)
+    assert_empty check(with_needs.sub("needs: ci-ios", "needs: ci-ios\n    if: always()"))
+  end
+
+  def test_core_cannot_suppress_base_preflight_or_its_result
+    path = ".github/workflows/ci.yml"
+    base = File.read(File.join(__dir__, "..", path))
+    [
+      ["needs: ci-preflight", "needs: []"],
+      ["if: ${{ always() }}", "if: 'false'"],
+      ["name: Require preflight", "name: Require preflight\n        continue-on-error: true"],
+      ['run: test "$PREFLIGHT_RESULT" = success', "run: echo ignored"],
+      ["jobs:", "defaults:\n  run:\n    shell: 'true {0}'\njobs:"]
+    ].each do |old, replacement|
+      changed = base.sub(old, replacement)
+      refute_equal base, changed
+      refute_empty FactoryWorkflowInvariants.validate(path, changed, base, [])
+    end
+  end
+
   def test_ios_workflow_runs_on_pull_requests_and_main_pushes
     path = File.join(__dir__, "..", ".github", "workflows", "ci-ios.yml")
     workflow = FactoryWorkflowInvariants.parse(File.read(path))
@@ -106,12 +128,22 @@ class WorkflowInvariantsTest < Minitest::Test
     refute_empty check(changed.sub("uses: actions/checkout@#{SHA}", "uses: Actions/Checkout@#{SHA}\n        with:\n          repository: example/other\n          ref: main"))
   end
 
+  def test_event_sha_checkout_requires_exclusive_workflow_run_trigger
+    change = BASE.sub("uses: actions/checkout@#{SHA}", "uses: actions/checkout@#{SHA}\n        with:\n          ref: ${{ github.sha }}")
+    ["workflow_run", "[workflow_run]", "{workflow_run: {workflows: [CI]}}"].each do |events|
+      assert_empty check(change.sub("[push]", events))
+    end
+    refute_empty check(change.sub("[push]", "[workflow_run, pull_request]"))
+    refute_empty check(change.sub("[push]", "{workflow_run: {}, pull_request: {}}"))
+  end
+
   def test_rejects_inherited_secrets
     refute_empty check(BASE.sub("ci-ios:\n", "ci-ios:\n    secrets: inherit\n"))
   end
 
   def test_flags_control_plane_paths
     assert FactoryWorkflowInvariants.control_plane?(["scripts/repo-settings/apply.sh"])
+    assert FactoryWorkflowInvariants.control_plane?(["scripts/nested/example.py"])
     assert FactoryWorkflowInvariants.control_plane?(["scripts/factory/workflow-invariants.rb"])
     assert FactoryWorkflowInvariants.control_plane?([".github/workflows/ci.yml"])
     assert FactoryWorkflowInvariants.control_plane?([".github/rulesets/main.json"])
