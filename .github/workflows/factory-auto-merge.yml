@@ -16,6 +16,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: write
+      issues: write
       pull-requests: write
     steps:
       - name: Reconcile native auto-merge
@@ -58,12 +59,66 @@ jobs:
             return 1
           }
 
+          blocked_copilot() {
+            jq -e --arg repo "$GH_REPO" --argjson allowed "$ALLOWED_AUTHORS" '
+              . as $pr |
+              ((.title // "") | startswith("Blocked:")) and .head.repo.full_name == $repo and
+              ((.user.type == "Bot" and .user.id == 198982749) or
+               (.user.type == "User" and ($allowed | index($pr.user.login) != null) and
+                any(.assignees[]?; .id == 198982749)))
+            ' >/dev/null
+          }
+
+          close_blocked_draft() {
+            local links issue path live notice comments
+            links="$(gh pr view "$number" --repo "$GH_REPO" --json closingIssuesReferences)"
+            issue="$(jq -r --arg repo "$GH_REPO" '
+              [.closingIssuesReferences[] |
+               select((.repository.owner.login + "/" + .repository.name | ascii_downcase) ==
+                      ($repo | ascii_downcase)) | .number] | unique |
+              if length == 1 then .[0] else empty end
+            ' <<<"$links")"
+            if [ -n "$issue" ]; then
+              [[ "$issue" =~ ^[1-9][0-9]*$ ]]
+              path="repos/$GH_REPO/issues/$issue"
+              live="$(gh api "$path")"
+              if jq -e '.state == "open" and (has("pull_request") | not)' <<<"$live" >/dev/null; then
+                if ! jq -e 'any(.labels[]; .name == "factory:parked")' <<<"$live" >/dev/null; then
+                  gh api "repos/$GH_REPO/labels/factory%3Aparked" --silent ||
+                    gh label create factory:parked --repo "$GH_REPO" ||
+                    gh api "repos/$GH_REPO/labels/factory%3Aparked" --silent
+                  gh api --method POST "$path/labels" -f 'labels[]=factory:parked' --silent
+                fi
+                notice="Copilot reported blocked work in #$number. The issue stays open for manual review."
+                comments="$(gh api --paginate --slurp "$path/comments?per_page=100")"
+                if ! jq -e --arg notice "$notice" 'any(.[][]; .user.id == 41898282 and .body == $notice)' \
+                  <<<"$comments" >/dev/null; then
+                  gh api --method POST "$path/comments" -f "body=$notice" --silent
+                fi
+              fi
+            else
+              echo "::warning::Blocked PR #$number has no unambiguous linked issue in this repository."
+            fi
+            gh pr close "$number" --repo "$GH_REPO" \
+              --comment "Closing this draft because Copilot marked the work blocked."
+          }
+
           while IFS= read -r number; do
             [ -n "$number" ] || continue
             [[ "$number" =~ ^[1-9][0-9]*$ ]]
             current=""
             pull="$(gh api "repos/$GH_REPO/pulls/$number")"
             if [ "$(jq -r '.state == "open" and .base.ref == "main"' <<<"$pull")" != true ]; then
+              continue
+            fi
+            if blocked_copilot <<<"$pull"; then
+              if jq -e '.auto_merge != null' <<<"$pull" >/dev/null; then
+                merge_or_closed --disable-auto
+              fi
+              if [ -z "$current" ] &&
+                jq -e '.draft and (any(.labels[]; .name == "factory:halt") | not)' <<<"$pull" >/dev/null; then
+                close_blocked_draft
+              fi
               continue
             fi
             if [ "$EVENT_NAME" = workflow_run ] &&
@@ -91,7 +146,7 @@ jobs:
                  ($pr.user.type == "Bot" and $pr.user.id == 198982749))
                end)
             ' <<<"$pull")"
-            if [ "$eligible" = true ]; then
+            if [ "$eligible" = true ] && ! blocked_copilot <<<"$pull"; then
               if [ "$EVENT_NAME" != workflow_run ] || [ "$RUN_CONCLUSION" = success ]; then
                 merge_or_closed --auto --merge
               fi
