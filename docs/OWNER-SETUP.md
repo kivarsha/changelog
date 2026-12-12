@@ -7,27 +7,26 @@ credentials or denylist contents in repository content, logs or chat.
 
 1. After reviewing this revision, the coordinator runs
    `bash scripts/repo-settings/apply.sh prepare` with owner credentials, then
-   `bash scripts/repo-settings/verify.sh`. In **Settings > Environments >
-   factory**, verify that deployment branches allow only `main`. Investigate
+   `bash scripts/repo-settings/verify.sh`. In **Settings > Environments**,
+   verify that `factory`, `factory-assign` and `factory-write` allow only the `main` branch. Investigate
    any verification failures. No repository-level secrets are permitted.
 2. Verify **Settings > Copilot > Copilot in the cloud** has the firewall on,
    with no extra hosts except those needed for builds. Verify agents have no
    access to environment secrets or private inputs. Workflow-run approval
    was disabled by the owner on 2026-12-11.
-3. Before adding real tokens, set `COPILOT_GITHUB_TOKEN` and
-   `GH_AW_AGENT_TOKEN` in the `factory` environment to two distinct random
-   synthetic values, each `FACTORY_CANARY_` followed by exactly 64 lowercase
-   hexadecimal characters. Never reuse either value as a credential. Run the
+3. Before adding the assignment token, set `GH_AW_AGENT_TOKEN` in the
+   `factory-assign` environment to a random synthetic value: `FACTORY_CANARY_`
+   followed by exactly 64 lowercase hexadecimal characters. Never reuse it as a
+   credential. Remove the assignment secret from `factory`. Run the
    **Synthetic factory isolation canary** workflow on `main`; it checks
    selected sandbox paths and attempts a connection to a local sink, without
    printing the values. Then dispatch it on a non-main ref and verify the
    environment policy denies the job. Inspect the run and its outputs for
    accidental exposure without repeating canary values.
 4. The canary is a bounded surrogate, not a model run or proof that all
-   reachable paths are clear. After the synthetic test passes and the planner
-   setup is independently reviewed, replace only `COPILOT_GITHUB_TOKEN` with
-   the real inference token for a live planner test. Keep
-   `GH_AW_AGENT_TOKEN` synthetic until the live isolation review is complete.
+   reachable paths are clear. The planner uses `COPILOT_GITHUB_TOKEN` from
+   `factory`. Keep the assignment token synthetic until the isolation review
+   is complete.
 5. To create the inference token, open
    [fine-grained personal access tokens](https://github.com/settings/personal-access-tokens)
    on the phone and select **Generate new token**. Select the owner's account
@@ -46,8 +45,8 @@ credentials or denylist contents in repository content, logs or chat.
 8. After the live isolation review, create the separate assignment token with
    **Only select repositories** and `changelog`. Set repository permissions
    **Actions**, **Contents**, **Issues** and **Pull requests** to **Read and
-   write**; **Metadata** is automatically **Read-only**. Replace
-   `GH_AW_AGENT_TOKEN` in the same environment. Record expirations privately
+   write**; **Metadata** is automatically **Read-only**. Set a 30-day expiry.
+   Replace `GH_AW_AGENT_TOKEN` in `factory-assign`. Record expirations privately
    and renew both tokens before they expire.
    Then set `FACTORY_ASSIGN_ENABLED` to `true` and add a comment to the
    synthetic idea as the owner to trigger assignment.
@@ -65,24 +64,42 @@ Fine-grained token requirements are documented for
 [assignment](https://github.github.com/gh-aw/reference/copilot-cloud-agent/#authentication)
 and [inference](https://github.github.com/gh-aw/reference/auth/#copilot_github_token).
 
+## Factory write credentials
+
+The private App `changelog-factory-550690` is installed on `changelog` only.
+Keep `FACTORY_APP_ID` (`6178861`), `FACTORY_APP_CLIENT_ID` and the environment
+secret `FACTORY_APP_PRIVATE_KEY` in `factory-write`. Do not grant the App
+ruleset bypass or use a personal access token for these writes.
+
+To rotate the key, generate a new private key in the App settings. Replace
+`FACTORY_APP_PRIVATE_KEY` under **Settings > Environments > factory-write**.
+Verify that the merger mints a token without a fallback warning, then delete
+the old key in the App settings. If a key may have leaked, disable automation
+and revoke that key immediately.
+
+Use a fresh dispatch on `main` to check a repair. The watchdog looks for
+fallback warnings in runs created in the past hour. An older run that you
+re-run keeps its original creation time; check its warning step directly.
+
+After the controller is deployed on `main`, let it merge a fresh eligible
+PR. Record that PR and its `push` run at the merge commit SHA on `main`
+in [issue #63](https://github.com/kivarsha/changelog/issues/63).
+Confirm the factory App performed the merge before setting the Actions variable
+`FACTORY_APP_MERGE_VERIFIED` to `true` to migrate legacy auto-merge requests.
+For a watchdog branch update, record the PR number, new head SHA and the
+`pull_request` runs for `ci-core` and `ci-ios` at that SHA in the same issue.
+An owner merge, a manual CI dispatch or a run for the previous SHA does not
+verify either trigger.
+
 ## Later hardening
 
 1. Keep interaction limits at collaborators only and renew before expiration.
    Verify secret scanning, push protection, Dependabot alerts, CodeQL and
    private vulnerability reporting.
-2. After the trusted check issuer and its environment restriction are
-   independently verified, review and run
-   `python3 scripts/repo-settings/register_merge_app.py --headless` on a
-   trusted computer with owner credentials. Share its one-time form URL
-   privately with the owner, who can paste it into the phone browser and
-   complete registration. Transfer the returned URL securely, never in chat
-   or logs, and paste it at the hidden terminal prompt. Install the App only
-   on this repository. The helper sends the key directly to the `factory`
-   environment. The phone and GitHub registration flow is not yet verified.
-3. Set the private-term denylist only in a reviewed trusted privacy job or
+2. Set the private-term denylist only in a reviewed trusted privacy job or
    service. Never show, print, commit or send its value. The guard is not
    implemented yet.
-4. After the walking loop works and the checks are implemented, review and
+3. After the walking loop works and the checks are implemented, review and
    apply the `rules` phase with the verified factory App ID. Verify strict
    mode, every check issuer and the no-bypass rule.
 

@@ -20,6 +20,12 @@
 Set `IOS_RUNNER` repository variable to `macos-26` if `xcode-27`
 unavailable; runner change requires explicit retry.
 
+## Branches
+
+Use `<type>/<slug>` with short kebab-case slugs: `feat/` app features,
+`fix/` bugs, `design/` UI/UX, `infra/` CI and factory, `docs/`, `chore/`.
+GitHub manages `copilot/*` and `dependabot/*` prefixes.
+
 ## Definition of done
 
 Everything here public; never include personal details.
@@ -32,6 +38,31 @@ Accepted ADRs binding. Change conflicts with one → stop, file issue labeled
 `needs:decision`. Code and docs disagree → code wins for current behavior;
 flag discrepancy, correct docs. Record consequential decisions in existing
 minimal ADR format.
+
+## Factory controls
+
+Only the owner may set or clear `factory:halt`, with one exception: the trusted
+guard may set it on a verified privacy hit. Ping @kivarsha privately on that
+path. Report only `privacy check failed`; never quote the match. Leave existing
+halts for owner review.
+
+To defer an open issue, the factory bot adds `factory:parked` to that issue
+(create the repository label if missing).
+After labeling, post one unedited bot comment in this format:
+
+```text
+Parked: The implementation depends on the storage decision.
+Resume when: issue #123 is completed.
+<!-- factory-parked:v1:456 -->
+```
+
+Replace `456` with the ID of this issue's `factory:parked` **label event**.
+Give the real reason and one condition. Use `issue #N is completed` for a
+same-repository dependency or `the owner answers plan comment N` for this
+issue's decision. `N` in the latter is the plan comment ID, not the issue number.
+The daily watchdog verifies the condition. A valid owner answer can clear a
+matching park immediately. Missing or ambiguous evidence leaves the issue
+parked. Unparking grants no assignment authority.
 
 ## Routing
 

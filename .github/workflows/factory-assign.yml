@@ -2,6 +2,7 @@ name: Assign planned ideas
 on:
   schedule:
     - cron: '17 */6 * * *'
+  workflow_dispatch:
   workflow_run:
     workflows: [Factory Planner]
     types: [completed]
@@ -41,7 +42,7 @@ jobs:
     if: >-
       vars.FACTORY_ASSIGN_ENABLED == 'true' &&
       github.ref == 'refs/heads/main' &&
-      (github.event_name == 'schedule' ||
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
       ((github.event_name == 'workflow_run' &&
        github.event.workflow_run.conclusion == 'success' &&
        github.event.workflow_run.head_branch == 'main' &&
@@ -50,7 +51,7 @@ jobs:
        github.event.comment.user.login == 'kivarsha' &&
        !github.event.issue.pull_request)))
     runs-on: ubuntu-24.04
-    environment: factory
+    environment: factory-assign
     timeout-minutes: 10
     permissions: {}
     steps:
@@ -77,13 +78,13 @@ jobs:
           edits_file="$(mktemp)"
           trap 'rm -f "$issue_file" "$comments_file" "$edits_file"' EXIT
           failed=0
-          while IFS= read -r number; do
-            [[ "$number" =~ ^[1-9][0-9]*$ ]] || continue
+          read_state() {
+            local number="$1"
             if ! gh api "repos/$GH_REPO/issues/$number" > "$issue_file" ||
                ! gh api --paginate --slurp "repos/$GH_REPO/issues/$number/comments?per_page=100" > "$comments_file"; then
               echo "::error::Could not read issue #$number."
               failed=1
-              continue
+              return 1
             fi
             # GraphQL variables are bound with -f/-F, not by the shell.
             # shellcheck disable=SC2016
@@ -91,18 +92,24 @@ jobs:
               -f owner="${GH_REPO%%/*}" -f name="${GH_REPO#*/}" -F number="$number" > "$edits_file"; then
               echo "::error::Could not read edit state for issue #$number."
               failed=1
-              continue
+              return 1
             fi
-            input_hash="$(jq -jr '.body // ""' "$issue_file" | sha256sum | cut -d' ' -f1)"
-            title_hash="$(jq -jr '.title // ""' "$issue_file" | sha256sum | cut -d' ' -f1)"
-            if ! jq -en --slurpfile issues "$issue_file" --slurpfile pages "$comments_file" --slurpfile edits "$edits_file" \
+          }
+          resolve_model() {
+            local input_hash title_hash
+            input_hash="$(jq -jr '.body // ""' "$issue_file" | sha256sum | cut -d' ' -f1)" || exit 1
+            title_hash="$(jq -jr '.title // ""' "$issue_file" | sha256sum | cut -d' ' -f1)" || exit 1
+            model="$(jq -ern --slurpfile issues "$issue_file" --slurpfile pages "$comments_file" --slurpfile edits "$edits_file" \
+              --arg implementer "$IMPLEMENTER_MODEL" --arg sensitive "$SENSITIVE_MODEL" \
               --argjson allowed "$ALLOWED_AUTHORS" --arg hash "$input_hash" --arg title_hash "$title_hash" '
+                # Match Python str.strip() in the decision parser, including U+001C through U+001F.
+                def trim_command: gsub("\\A[\\s\u001c-\u001f]+|[\\s\u001c-\u001f]+\\z"; "");
                 $issues[0] as $issue | ($pages[0] | add // []) as $comments |
                 [$issue.labels[].name] as $labels |
                 [$comments[] | select(.user.id == 41898282 and .created_at == .updated_at and
                   (.body | contains("Factory plan (v1)")))] as $plans |
-                [$comments[] | select(.user.login == "kivarsha" and
-                  .created_at == .updated_at and .body == "/reject" and
+                [$comments[] | select((.user.login // "" | ascii_downcase) == "kivarsha" and
+                  .created_at == .updated_at and (.body | trim_command) == "/reject" and
                   .created_at > $plans[0].created_at)] as $rejections |
                 [$comments[] | select(.user.id == 41898282 and .created_at == .updated_at and
                   .body == ("<!-- factory-input:v2:" + $title_hash + ":" + $hash + " -->"))] as $inputs |
@@ -110,11 +117,11 @@ jobs:
                   (.body | contains("<!-- factory-decision:v2:" + ($plans[0].id | tostring) + " -->")))] as $briefs |
                 (try ($plans[0].body | capture("(?s)```json\\s*\\n(?<json>.*?)\\n```").json | fromjson) catch null) as $plan |
                 ($issue.body // "") as $body |
-                ($issue.state == "open" and ($issue | has("pull_request") | not) and
+                select($issue.state == "open" and ($issue | has("pull_request") | not) and
                  ($labels | index("factory:rejected") == null) and
                  ($rejections | length == 0) and
                  ($allowed | any(. == $issue.user.login)) and
-                 ($labels | index("plan:posted") != null and index("factory:halt") == null) and
+                 ($labels | index("plan:posted") != null and index("factory:halt") == null and index("factory:parked") == null) and
                  ([$issue.assignees[] | select(.login != "kivarsha")] | length == 0) and
                  ($plans | length == 1) and ($inputs | length == 1) and
                  ($edits[0].data.repository.issue != null) and
@@ -125,34 +132,33 @@ jobs:
                  all(["Data or privacy", "Money or billing", "Authentication or authorization"][];
                    . as $option | ([$body | match("(?m)^- \\[[ xX]\\] " + $option + "\\s*$"; "g")] | length) == 1) and
                  ($plan.decision_needed | type == "boolean") and
-                 (if ($labels | index("needs:decision")) == null then
-                    $plan.decision_needed == false and $plan.risk != "high" and
+                 (if $plan.decision_needed == false then
+                    ($labels | index("needs:decision") == null) and $plan.risk != "high" and
                     ($body | test("(?m)^- \\[[xX]\\] (Data or privacy|Money or billing|Authentication or authorization)\\s*$") | not)
                   else
-                    $plan.decision_needed == true and ($briefs | length == 1) and
+                    ($labels | index("needs:decision") != null or index("decision:made") != null) and
+                    ($briefs | length == 1) and
                     ($plan.options | type == "array" and length >= 1 and length <= 3) and
                     ([$comments[] | select(.user.login == "kivarsha" and
                        .created_at == .updated_at and .created_at > $briefs[0].created_at) |
-                       (.body | gsub("^\\s+|\\s+$"; "")) |
+                       (.body | trim_command) |
                        select(. as $reply | $reply == "/approve" or
-                         (if ($reply | test("^/decide [ABC]$")) then
-                           (["A", "B", "C"] | index($reply[-1:])) < ($plan.options | length)
-                          else false end))] | unique | length == 1)
-                  end))
-              ' >/dev/null; then
-              continue
+                         (["/decide A", "/decide B", "/decide C"][:($plan.options | length)] |
+                          index($reply) != null))] | unique | length == 1)
+                  end)) |
+                if $plan.decision_needed then $sensitive else $implementer end
+              ')"
+          }
+          while IFS= read -r number; do
+            [[ "$number" =~ ^[1-9][0-9]*$ ]] || continue
+            read_state "$number" || continue
+            snapshot="$(sha256sum "$issue_file" "$comments_file" "$edits_file")"
+            resolve_model || continue
+            # Re-read before assigning. Recompute authorization and tier if any input changed.
+            read_state "$number" || continue
+            if ! sha256sum --check --status <<<"$snapshot"; then
+              resolve_model || continue
             fi
-            sensitive="$(jq -nr --slurpfile pages "$comments_file" '
-              [$pages[0][][] | select(.user.id == 41898282 and .created_at == .updated_at and
-                (.body | contains("Factory plan (v1)")))] as $plans |
-              ($plans[0].body | capture("(?s)```json\\s*\\n(?<json>.*?)\\n```").json | fromjson) |
-              (.risk == "high" or .decision_needed == true)
-            ' </dev/null)"
-            case "$sensitive" in
-              true) model="$SENSITIVE_MODEL" ;;
-              false) model="$IMPLEMENTER_MODEL" ;;
-              *) echo "::error::Could not determine model tier for issue #$number."; exit 1 ;;
-            esac
             [ -n "$model" ]
             if ! jq -n --arg model "$model" \
               '{assignees:["copilot-swe-agent[bot]"],agent_assignment:{base_branch:"main",model:$model}}' |

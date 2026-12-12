@@ -5,21 +5,47 @@ on:
     types: [completed]
   schedule:
     - cron: "*/15 * * * *"
+  workflow_dispatch:
 
 permissions: {}
 
 jobs:
   enable:
     if: github.ref == 'refs/heads/main'
+    environment: factory-write
+    concurrency:
+      group: factory-auto-merge
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
+      checks: read
       contents: write
       pull-requests: write
+      statuses: read
     steps:
+      - name: Mint factory write token
+        id: app-token
+        continue-on-error: true
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.FACTORY_APP_CLIENT_ID }}
+          private-key: ${{ secrets.FACTORY_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: changelog
+          permission-checks: read
+          permission-contents: write
+          permission-pull-requests: write
+          permission-statuses: read
+          permission-workflows: write
+      - name: Warn on factory token fallback
+        if: steps.app-token.outputs.token == ''
+        run: echo "::warning::Factory App token unavailable. Using github.token; downstream workflows may not start."
       - name: Reconcile native auto-merge
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
+          USING_APP: ${{ steps.app-token.outputs.token != '' }}
+          MIGRATION_VERIFIED: ${{ vars.FACTORY_APP_MERGE_VERIFIED }}
           GH_REPO: ${{ github.repository }}
           EVENT_NAME: ${{ github.event_name }}
           RUN_SHA: ${{ github.event.workflow_run.head_sha }}
@@ -35,7 +61,7 @@ jobs:
                 numbers="$(gh api --paginate "repos/$GH_REPO/commits/$RUN_SHA/pulls" --jq '.[].number' | sort -nu)"
               fi
               ;;
-            schedule)
+            schedule|workflow_dispatch)
               numbers="$(gh api --paginate "repos/$GH_REPO/pulls?state=open&base=main&per_page=100" --jq '.[].number')"
               ;;
             *)
@@ -57,6 +83,79 @@ jobs:
             return 1
           }
 
+          # Both ready and arm require the same live PR, head, and safety gates.
+          eligible() {
+            jq -e --arg action "$1" --arg sha "$checked_sha" --arg repo "$GH_REPO" \
+              --argjson allowed "$ALLOWED_AUTHORS" '
+              . as $pr | [.labels[].name] as $labels |
+              (.user.type == "User" and ($allowed | index($pr.user.login) != null)) as $human |
+              (.user.type == "Bot" and .user.id == 198982749) as $agent |
+              ($agent or ($human and any(.assignees[]?; .id == 198982749))) as $copilot |
+              .state == "open" and .base.ref == "main" and
+              .head.repo.full_name == $repo and .head.sha == $sha and
+              ($labels | index("factory:halt") == null and index("factory:parked") == null and
+               index("needs:decision") == null and index("factory:rejected") == null) and
+              (($copilot and ((.title // "") | startswith("Blocked:"))) | not) and
+              (if $action != "arm" then
+                 .draft == ($action == "ready") and $copilot
+               else
+                 .draft == false and
+                 (if .user.id == 49699333 then
+                    ($labels | index("factory:dependabot-ready") != null and
+                     index("factory:major-pending") == null)
+                  else $agent or ($allowed | index($pr.user.login) != null) end)
+               end)' >/dev/null
+          }
+
+          completed_session() {
+            local finished
+            finished="$(gh api --paginate --slurp "repos/$GH_REPO/issues/$number/timeline?per_page=100" |
+              jq -er '
+                add as $events |
+                [$events[] | select((.event // "") | startswith("copilot_work_"))] |
+                sort_by(.created_at) as $work | length as $n |
+                select($n > 0 and $n % 2 == 0 and all(range($n); . as $i |
+                  $work[$i] | .performed_via_github_app.id == 1143301 and
+                  (.created_at | fromdateiso8601) != null and
+                  ($i == 0 or .created_at > $work[$i-1].created_at) and
+                  .event == (if $i % 2 == 0 then "copilot_work_started" else "copilot_work_finished" end))) |
+                $work[-1].created_at as $finish |
+                select(any($events[];
+                  (.event == "convert_to_draft" and (.created_at // "unknown") >= $finish) or
+                  ((.event == "reviewed" or .event == "commented") and
+                   (.updated_at // .submitted_at // .created_at // "unknown") >= $finish and
+                   ((.body // "") | test("@copilot\\b"; "i")))) | not) | $finish')" || return 1
+            gh api --paginate --slurp "repos/$GH_REPO/pulls/$number/comments?per_page=100" |
+              jq -e --arg finish "$finished" 'any(.[][];
+                (.updated_at // .created_at // "unknown") >= $finish and
+                ((.body // "") | test("@copilot\\b"; "i"))) | not' >/dev/null
+          }
+
+          required_checks_green() {
+            local rules checks
+            rules="$(gh api --paginate --slurp "repos/$GH_REPO/rules/branches/main")" || return 1
+            checks="$(gh pr checks "$number" --repo "$GH_REPO" --required --json name,state)" || return 1
+            gh api --paginate --slurp "repos/$GH_REPO/commits/$checked_sha/check-runs?filter=latest&per_page=100" |
+              jq -e --argjson rules "$rules" --argjson checks "$checks" '
+                [.[] | .check_runs[]] as $runs |
+                [$rules[][] | select(.type == "required_status_checks") |
+                 .parameters.required_status_checks[]] as $contexts |
+                [$contexts[].context] as $names |
+                ($names | index("ci-core") != null and index("ci-ios") != null) and
+                ($names - [$checks[].name] | length == 0) and all($checks[]; .state == "SUCCESS") and
+                all($contexts[]; . as $rule |
+                  [$runs[] | select(.name == $rule.context and
+                    ($rule.integration_id == null or $rule.integration_id == -1 or .app.id == $rule.integration_id))] |
+                  (length > 0 or $rule.integration_id == null or $rule.integration_id == -1) and
+                  all(.[]; .status == "completed" and .conclusion == "success"))' >/dev/null
+          }
+
+          # A new request can arrive after mark-ready, including between reconciliations.
+          armable() {
+            eligible arm <<<"$pull" && { ! eligible managed <<<"$pull" || completed_session; }
+          }
+
+          migrated=false
           while IFS= read -r number; do
             [ -n "$number" ] || continue
             [[ "$number" =~ ^[1-9][0-9]*$ ]]
@@ -70,31 +169,33 @@ jobs:
               echo "PR #$number has advanced beyond this CI run; skipping."
               continue
             fi
-            auto_requested="$(jq -r '.auto_merge != null' <<<"$pull")"
-            if [ "$EVENT_NAME" = workflow_run ] && [ "$auto_requested" = true ]; then
-              merge_or_closed --disable-auto
-              if [ -n "${current:-}" ] && [ "$(jq -r '.state' <<<"$current")" = closed ]; then
+            checked_sha="$(jq -r '.head.sha' <<<"$pull")"
+            [[ "$checked_sha" =~ ^[0-9a-f]{40}$ ]]
+            if [ "$EVENT_NAME" = workflow_run ] && [ "$RUN_CONCLUSION" != success ]; then
+              if jq -e '.auto_merge != null' <<<"$pull" >/dev/null; then merge_or_closed --disable-auto; fi
+              continue
+            fi
+            if eligible ready <<<"$pull" && completed_session && required_checks_green && completed_session; then
+              pull="$(gh api "repos/$GH_REPO/pulls/$number")"
+              if ! eligible ready <<<"$pull"; then continue; fi
+              gh pr ready "$number" --repo "$GH_REPO"
+              pull="$(gh api "repos/$GH_REPO/pulls/$number")"
+              if ! eligible managed <<<"$pull"; then continue; fi
+            fi
+            if ! armable; then
+              if jq -e '.auto_merge != null' <<<"$pull" >/dev/null; then merge_or_closed --disable-auto; fi
+              continue
+            fi
+            if jq -e '.auto_merge != null' <<<"$pull" >/dev/null; then
+              if [ "$USING_APP" != true ] || [ "$MIGRATION_VERIFIED" != true ] || [ "$migrated" = true ] ||
+                 ! jq -e '.auto_merge.enabled_by.login == "github-actions[bot]"' <<<"$pull" >/dev/null; then
                 continue
               fi
-              auto_requested=false
-            fi
-            eligible="$(jq -r --arg repo "$GH_REPO" --argjson allowed "$ALLOWED_AUTHORS" '
-              . as $pr | ([.labels[].name]) as $labels |
-              .head.repo.full_name == $repo and .draft == false and
-              ($labels | index("factory:halt") == null) and
-              (if $pr.user.id == 49699333 then
-                ($labels | index("factory:dependabot-ready") != null and
-                 index("factory:major-pending") == null and index("needs:decision") == null)
-               else
-                (($allowed | index($pr.user.login)) != null or
-                 ($pr.user.type == "Bot" and $pr.user.id == 198982749))
-               end)
-            ' <<<"$pull")"
-            if [ "$eligible" = true ]; then
-              if [ "$EVENT_NAME" != workflow_run ] || [ "$RUN_CONCLUSION" = success ]; then
-                merge_or_closed --auto --merge
-              fi
-            elif [ "$auto_requested" = true ]; then
+              migrated=true
               merge_or_closed --disable-auto
+              if [ -n "$current" ]; then continue; fi
+              pull="$(gh api "repos/$GH_REPO/pulls/$number")"
+              if ! armable || jq -e '.auto_merge != null' <<<"$pull" >/dev/null; then continue; fi
             fi
+            merge_or_closed --auto --merge --match-head-commit "$checked_sha"
           done <<<"$numbers"

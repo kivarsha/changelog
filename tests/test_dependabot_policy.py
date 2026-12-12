@@ -56,7 +56,7 @@ class DependabotPolicyTests(unittest.TestCase):
             check=True, stdout=subprocess.PIPE, text=True,
         )
         job = json.loads(result.stdout)
-        self.assertEqual(job["environment"], "factory")
+        self.assertEqual(job["environment"], "factory-assign")
         self.assertEqual(job["permissions"], {})
         self.assertFalse(any("checkout" in step.get("uses", "") for step in job["steps"]))
         self.assertEqual(len(job["steps"]), 1)
