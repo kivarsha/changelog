@@ -67,9 +67,49 @@ Merges made with the fallback workflow token may not trigger push workflows, so 
 sweep builds latest unbuilt `main` revision. Intermediate merges can batch
 into that artifact.
 
-Later public factory requires trusted scope/privacy gates and independent
-cross-family review for control-plane changes. Not yet implemented or
-verified. Signing and TestFlight follow public hardening.
+Both trusted-check jobs run the same `main` revision after PR CI. The evaluator
+compares complete Git trees by object ID, reads changed blobs as text and runs
+protected policy. Neither job checks out a PR, runs its scripts, or downloads
+its artifacts. Unsupported inputs (including binary files, symlinks,
+truncated responses, over 200 paths or over 2 MiB of changed blobs) fail
+closed. The publishing job rechecks the live PR and posts results on its
+head with a separate checks-only App. Its key stays in `factory`; the
+merger and updater keep their write key in `factory-write`.
+Control-plane diffs go to review only after the other three checks pass.
+Neither model receives credentials or the
+privacy denylist. Each round asks both model families for Blockers. A
+missing or invalid verdict cannot pass. The App records each round before
+inference; a second unsuccessful round sends the owner a decision brief.
+After merge, the owner gets a guardrail summary on the PR and in the weekly
+digest, including assignment-secret allowlist changes.
+
+For `factory/plan-scope`, link exactly one open plan issue using GitHub’s
+closing-issue link. On that issue, the owner posts one unedited comment:
+
+```text
+/approve-scope #17 123456
+["App/Example.swift", "Packages/Core/Tests/CoreTests/Example*"]
+```
+
+Replace `17` with the PR number and `123456` with the numeric ID of the
+unchanged Factory plan comment (from its permalink). Approve only the paths
+needed for that plan, including both ends of a rename. Up to 25 paths;
+wildcards may match only a filename suffix after a literal prefix. A plain
+`/approve` resolves an assignment decision but grants no file scope.
+Rerun the PR’s CI after approval. Each evaluation checks the seven-day
+approval window and binds the result to the current base and head.
+
+The owner must install the App and verify the source-pinned, strict ruleset
+with a synthetic PR. Once the rules are active, the existing draft-ready and
+merge gates check the issuer and the PR number, base and head in each result.
+Copilot drafts still require a completed session, and `Blocked:` still stops
+managed PRs from advancing. A green result from another PR with the same
+commit is insufficient. Only a `CLEAN`
+PR gets a head-matched native merge request; pending requests are withdrawn.
+GitHub’s manual merge UI checks the commit, not this PR binding. A passing result is a
+snapshot: expiry or a later issue edit does not revoke it. Keep ADR 0010’s
+residual risk until enforcement is verified. Signing and TestFlight follow
+public hardening.
 
 Dependabot groups action and Swift patch/minor updates, waits seven days
 cooldown, limits each ecosystem to three open update PRs. Generated gh-aw

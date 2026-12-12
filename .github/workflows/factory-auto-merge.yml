@@ -46,6 +46,7 @@ jobs:
           GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
           USING_APP: ${{ steps.app-token.outputs.token != '' }}
           MIGRATION_VERIFIED: ${{ vars.FACTORY_APP_MERGE_VERIFIED }}
+          FACTORY_APP_ID: ${{ vars.FACTORY_APP_ID }}
           GH_REPO: ${{ github.repository }}
           EVENT_NAME: ${{ github.event_name }}
           RUN_SHA: ${{ github.event.workflow_run.head_sha }}
@@ -117,21 +118,56 @@ jobs:
                 ((.body // "") | test("@copilot\\b"; "i"))) | not' >/dev/null
           }
 
-          required_checks_green() {
-            local rules checks
+          trusted='["factory/invariants","factory/privacy","factory/plan-scope","factory/review"]'
+          read_rules() {
+            local actions
             rules="$(gh api --paginate --slurp "repos/$GH_REPO/rules/branches/main")" || return 1
+            issuer="$(jq -er --argjson trusted "$trusted" --arg writer "$FACTORY_APP_ID" '
+              select(type == "array" and length > 0 and all(.[]; type == "array")) |
+              add as $rules | select(all($rules[]; (.type | type == "string" and length > 0))) |
+              [$rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks] as $lists |
+              select(all($lists[]; type == "array") and all($lists[][]; .context | type == "string" and length > 0)) |
+              [$lists[][] | select(.context as $n | $trusted | index($n) != null)] as $pins |
+              if $pins == [] then "bootstrap" else
+                select(all($rules[]; .type != "merge_queue")) |
+                select(($pins | map(.context) | sort) == ($trusted | sort)) |
+                $pins | map(.integration_id) | unique | select(length == 1) | first |
+                select(type == "number" and . > 0 and . == floor) |
+                select($writer == "" or (($writer | test("^[1-9][0-9]*$")) and tostring != $writer))
+              end' <<<"$rules")" || return 1
+            if [ "$issuer" != bootstrap ]; then
+              actions="$(gh api apps/github-actions --jq '.id')" || return 1
+              [[ "$actions" =~ ^[1-9][0-9]*$ && "$issuer" != "$actions" ]] || return 1
+            fi
+          }
+
+          refresh_rules() {
+            if ! read_rules; then
+              echo "::error::Cannot verify required check issuers for PR #$number."
+              issuer=unknown
+              failed=1
+            fi
+          }
+
+          required_checks_green() {
+            local checks
             checks="$(gh pr checks "$number" --repo "$GH_REPO" --required --json name,state)" || return 1
             gh api --paginate --slurp "repos/$GH_REPO/commits/$checked_sha/check-runs?filter=latest&per_page=100" |
-              jq -e --argjson rules "$rules" --argjson checks "$checks" '
+              jq -e --argjson rules "$rules" --argjson checks "$checks" --arg issuer "$issuer" \
+                --argjson trusted "$trusted" --arg binding "factory:v1:$number:$checked_base:$checked_sha" --arg head "$checked_sha" '
                 [.[] | .check_runs[]] as $runs |
                 [$rules[][] | select(.type == "required_status_checks") |
                  .parameters.required_status_checks[]] as $contexts |
                 [$contexts[].context] as $names |
                 ($names | index("ci-core") != null and index("ci-ios") != null) and
                 ($names - [$checks[].name] | length == 0) and all($checks[]; .state == "SUCCESS") and
+                ($issuer == "bootstrap" or all(.[]; .total_count == ($runs | length))) and
                 all($contexts[]; . as $rule |
                   [$runs[] | select(.name == $rule.context and
                     ($rule.integration_id == null or $rule.integration_id == -1 or .app.id == $rule.integration_id))] |
+                  (if ($trusted | index($rule.context)) != null then
+                     length == 1 and .[0].head_sha == $head and .[0].external_id == $binding
+                   else true end) and
                   (length > 0 or $rule.integration_id == null or $rule.integration_id == -1) and
                   all(.[]; .status == "completed" and .conclusion == "success"))' >/dev/null
           }
@@ -141,27 +177,69 @@ jobs:
             eligible arm <<<"$pull" && { ! eligible managed <<<"$pull" || completed_session; }
           }
 
+          migration_allowed() {
+            [ "$USING_APP" = true ] && [ "$MIGRATION_VERIFIED" = true ] && [ "$migrated" = false ]
+          }
+
+          refresh_pull() {
+            if pull="$(gh api "repos/$GH_REPO/pulls/$number" |
+              jq -ec 'select((.state == "closed" or .state == "open") and has("auto_merge"))')"; then
+              if [ "${1:-}" = initial ] || [ "$issuer" = bootstrap ] ||
+                 ! jq -e '.state == "open" and .auto_merge != null' <<<"$pull" >/dev/null; then return 0; fi
+            else
+              failed=1
+              if [ "$issuer" = bootstrap ]; then return 1; fi
+            fi
+            merge_or_closed --disable-auto || failed=1
+            return 1
+          }
+
+          same_revision() {
+            [ "$issuer" = bootstrap ] || {
+              [[ "$checked_base" =~ ^[0-9a-f]{40}$ ]] &&
+                jq -e --arg base "$checked_base" '.base.sha == $base' <<<"$pull" >/dev/null
+            }
+          }
+
           migrated=false
+          failed=0
           while IFS= read -r number; do
             [ -n "$number" ] || continue
             [[ "$number" =~ ^[1-9][0-9]*$ ]]
             current=""
-            pull="$(gh api "repos/$GH_REPO/pulls/$number")"
+            legacy=false
+            refresh_rules
+            refresh_pull initial || continue
             if [ "$(jq -r '.state == "open" and .base.ref == "main"' <<<"$pull")" != true ]; then
               continue
             fi
+            if [ "$issuer" = unknown ]; then
+              if jq -e '.auto_merge != null' <<<"$pull" >/dev/null; then merge_or_closed --disable-auto; fi
+              continue
+            fi
+            if [ "$issuer" != bootstrap ] && jq -e '.auto_merge != null' <<<"$pull" >/dev/null; then
+              if jq -e '.auto_merge.enabled_by.login == "github-actions[bot]"' <<<"$pull" >/dev/null; then legacy=true; fi
+              merge_or_closed --disable-auto
+              if [ -n "$current" ]; then continue; fi
+              if [ "$legacy" = true ] && ! migration_allowed; then continue; fi
+              refresh_pull || continue
+              if ! jq -e '.state == "open" and .base.ref == "main"' <<<"$pull" >/dev/null; then continue; fi
+            fi
             checked_sha="$(jq -r '.head.sha' <<<"$pull")"
+            checked_base="$(jq -r '.base.sha' <<<"$pull")"
             [[ "$checked_sha" =~ ^[0-9a-f]{40}$ ]]
             if [ "$EVENT_NAME" = workflow_run ] && [ "$RUN_SHA" = "$checked_sha" ] &&
                [ "$RUN_CONCLUSION" != success ]; then
               if jq -e '.auto_merge != null' <<<"$pull" >/dev/null; then merge_or_closed --disable-auto; fi
               continue
             fi
-            if eligible ready <<<"$pull" && completed_session && required_checks_green && completed_session; then
-              pull="$(gh api "repos/$GH_REPO/pulls/$number")"
-              if ! eligible ready <<<"$pull"; then continue; fi
+            if eligible ready <<<"$pull" && same_revision && completed_session && required_checks_green && completed_session; then
+              refresh_pull || continue
+              if ! same_revision || ! eligible ready <<<"$pull"; then continue; fi
               gh pr ready "$number" --repo "$GH_REPO"
-              pull="$(gh api "repos/$GH_REPO/pulls/$number")"
+              refresh_rules
+              refresh_pull || continue
+              if [ "$issuer" = unknown ]; then continue; fi
               if ! eligible managed <<<"$pull"; then continue; fi
             fi
             if ! armable; then
@@ -169,15 +247,32 @@ jobs:
               continue
             fi
             if jq -e '.auto_merge != null' <<<"$pull" >/dev/null; then
-              if [ "$USING_APP" != true ] || [ "$MIGRATION_VERIFIED" != true ] || [ "$migrated" = true ] ||
+              if ! migration_allowed ||
                  ! jq -e '.auto_merge.enabled_by.login == "github-actions[bot]"' <<<"$pull" >/dev/null; then
                 continue
               fi
               migrated=true
               merge_or_closed --disable-auto
               if [ -n "$current" ]; then continue; fi
-              pull="$(gh api "repos/$GH_REPO/pulls/$number")"
-              if ! armable || jq -e '.auto_merge != null' <<<"$pull" >/dev/null; then continue; fi
+              refresh_rules
+              refresh_pull || continue
+              if [ "$issuer" = unknown ] || ! armable || jq -e '.auto_merge != null' <<<"$pull" >/dev/null; then continue; fi
             fi
-            merge_or_closed --auto --merge --match-head-commit "$checked_sha"
+            if [ "$issuer" != bootstrap ]; then
+              if ! same_revision || ! required_checks_green; then continue; fi
+              refresh_pull || continue
+              if ! same_revision || ! armable; then continue; fi
+              if ! gh pr view "$number" --repo "$GH_REPO" --json mergeStateStatus,baseRefOid,headRefOid |
+                jq -e --arg base "$checked_base" --arg head "$checked_sha" '
+                  .mergeStateStatus == "CLEAN" and .baseRefOid == $base and .headRefOid == $head' >/dev/null; then continue; fi
+              if [ "$legacy" = true ]; then migrated=true; fi
+            fi
+            if ! merge_or_closed --auto --merge --match-head-commit "$checked_sha"; then
+              if [ "$issuer" != bootstrap ]; then merge_or_closed --disable-auto; fi
+              exit 1
+            fi
+            if [ "$issuer" != bootstrap ] && [ -z "$current" ]; then
+              refresh_pull || continue
+            fi
           done <<<"$numbers"
+          exit "$failed"
