@@ -12,7 +12,7 @@ permissions: {}
 jobs:
   ci-preflight:
     name: ci-preflight
-    if: ${{ always() }}
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -68,7 +68,7 @@ jobs:
 
   ci-core:
     name: ci-core
-    if: ${{ always() }}
+    if: ${{ !cancelled() }}
     needs: ci-preflight
     runs-on: ubuntu-24.04
     timeout-minutes: 30
