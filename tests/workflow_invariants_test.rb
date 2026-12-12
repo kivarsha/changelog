@@ -339,6 +339,7 @@ class WorkflowInvariantsTest < Minitest::Test
     refute FactoryWorkflowInvariants.control_plane?(["App/FactoryView.swift"])
     assert FactoryWorkflowInvariants.control_plane?(["tests/test_command_acks.py"])
     assert FactoryWorkflowInvariants.control_plane?(["tests/test_watchdog.py"])
+    assert FactoryWorkflowInvariants.control_plane?(["tests/test_decision_reactions.py"])
     assert FactoryWorkflowInvariants.control_plane?(["tests/test_watchdog_nudge.py"])
     assert FactoryWorkflowInvariants.control_plane?(["tests/test_metrics.py"])
     assert FactoryWorkflowInvariants.control_plane?(["tests/test_retro.py"])

@@ -10,7 +10,7 @@ PARKED = "factory:parked"
 BOTS = {BOT_ID, COPILOT_ID}
 
 
-def condition(repo, number, comments):
+def _record(repo, number, comments):
     events = api(f"repos/{repo}/issues/{number}/events?per_page=100", paginate=True)
     changes = [event for event in events if event["event"] in {"labeled", "unlabeled"}
                and event["label"]["name"] == PARKED]
@@ -30,12 +30,24 @@ def condition(repo, number, comments):
         notices[0]["body"].strip(),
     )
     if match:
-        return ("issue", int(match[2])) if match[2] else ("decision", int(match[3]))
+        kind, target = ("issue", int(match[2])) if match[2] else ("decision", int(match[3]))
+        return kind, target, latest["id"]
     return None
 
 
-def decision_matches(repo, number, comments, plan_id):
-    return condition(repo, number, comments) == ("decision", plan_id)
+def condition(repo, number, comments):
+    record = _record(repo, number, comments)
+    return record[:2] if record else None
+
+
+def decision_event(repo, number, comments, plan_id):
+    record = _record(repo, number, comments)
+    return record[2] if record and record[:2] == ("decision", plan_id) else None
+
+
+def decision_matches(repo, number, comments, plan_id, *, event_id=None):
+    current = decision_event(repo, number, comments, plan_id)
+    return current is not None and (event_id is None or current == event_id)
 
 
 def resume(repo, issue, allowed):
@@ -50,18 +62,14 @@ def resume(repo, issue, allowed):
     if not recorded:
         return
     kind, target = recorded
-    if kind == "issue":
-        dependency = api(f"repos/{repo}/issues/{target}")
-        if (dependency["repository_url"] != f"https://api.github.com/repos/{repo}" or
-                dependency["number"] != target or "pull_request" in dependency or dependency["state"] != "closed" or
-                dependency.get("state_reason") != "completed"):
-            return
-    else:
-        from scripts.factory.decisions import state
-
-        _, _, answered, _, _, plan_id = state(comments)
-        if not answered or plan_id != target:
-            return
+    if kind == "decision":
+        # Only the serialized decisions controller sees both inbox and source evidence.
+        return "decision"
+    dependency = api(f"repos/{repo}/issues/{target}")
+    if (dependency["repository_url"] != f"https://api.github.com/repos/{repo}" or
+            dependency["number"] != target or "pull_request" in dependency or dependency["state"] != "closed" or
+            dependency.get("state_reason") != "completed"):
+        return
     live = api(path)
     live_labels = {label["name"] for label in live["labels"]}
     if (live["state"] == "open" and live["updated_at"] == issue["updated_at"] and
@@ -73,12 +81,15 @@ def resume(repo, issue, allowed):
 def sweep(repo, allowed):
     issues = api(f"repos/{repo}/issues?state=open&labels=factory%3Aparked&per_page=100", paginate=True)
     allowed = {login.casefold() for login in allowed}
-    failed = False
+    failed = decisions_pending = False
     for issue in issues:
         try:
-            resume(repo, issue, allowed)
+            if resume(repo, issue, allowed) == "decision":
+                decisions_pending = True
         except (KeyError, TypeError, ValueError, RuntimeError):
             print(f"Parking check failed for issue #{issue['number']}.", file=sys.stderr)
             failed = True
+    if decisions_pending:
+        run("workflow", "run", "factory-decisions.yml", "--repo", repo, "--ref", "main")
     if failed:
         raise RuntimeError("parked issue reconciliation incomplete")

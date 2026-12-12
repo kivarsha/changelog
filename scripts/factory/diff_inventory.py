@@ -29,6 +29,7 @@ _CONTROL = (
     "tests/test_agent_checks.py",
     "tests/test_assignment_isolation.py",
     "tests/test_diff_inventory.py",
+    "tests/test_decision_reactions.py",
     "tests/test_canary_probe.py",
     "tests/test_ci_concurrency.py",
     "tests/test_command_acks.py",
