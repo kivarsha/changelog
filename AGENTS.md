@@ -20,6 +20,12 @@
 Set `IOS_RUNNER` repository variable to `macos-26` if `xcode-27`
 unavailable; runner change requires explicit retry.
 
+## Branches
+
+Use `<type>/<slug>` with short kebab-case slugs: `feat/` app features,
+`fix/` bugs, `design/` UI/UX, `infra/` CI and factory, `docs/`, `chore/`.
+GitHub manages `copilot/*` and `dependabot/*` prefixes.
+
 ## Definition of done
 
 Everything here public; never include personal details.

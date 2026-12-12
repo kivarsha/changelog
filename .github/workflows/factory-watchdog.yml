@@ -1,5 +1,8 @@
 name: Factory watchdog
 on:
+  workflow_run: # zizmor: ignore[dangerous-triggers] - CI completion is a signal only; checkout stays on main.
+    workflows: [CI]
+    types: [completed]
   schedule:
     - cron: '*/30 * * * *'
     - cron: '17 4 * * *'
@@ -31,9 +34,18 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: ${{ github.sha }}
+          ref: main
           persist-credentials: false
-      - name: Reconcile stalled work
+      - name: Check watchdog history
+        id: history
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          FACTORY_PROBE_PR: ${{ inputs.probe_pr }}
+          FACTORY_CHECK_PARKED: ${{ github.event.schedule == '17 4 * * *' }}
+        run: python3 -m scripts.factory.watchdog --check-history
+      - name: ${{ (inputs.probe_pr || github.event.schedule == '17 4 * * *') && 'Run watchdog maintenance' || 'Reconcile stalled work' }}
+        if: steps.history.outputs.run == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -44,7 +56,7 @@ jobs:
         run: python3 -m scripts.factory.watchdog
 
   update_behind:
-    if: github.ref == 'refs/heads/main' && !inputs.probe_pr && github.event.schedule != '17 4 * * *'
+    if: github.ref == 'refs/heads/main' && !inputs.probe_pr && github.event.schedule != '17 4 * * *' && github.event_name != 'workflow_run'
     environment: factory-write
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -54,7 +66,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: ${{ github.sha }}
+          ref: main
           persist-credentials: false
       - name: Mint factory write token
         id: app-token

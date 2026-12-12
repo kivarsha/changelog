@@ -8,6 +8,8 @@ import unittest
 
 WORKFLOW = Path(__file__).resolve().parents[1] / ".github/workflows/factory-auto-merge.yml"
 SHA = "a" * 40
+BASE = "b" * 40
+TRUSTED = ["factory/invariants", "factory/privacy", "factory/plan-scope", "factory/review"]
 ARM = f"pr merge 7 --repo kivarsha/changelog --auto --merge --match-head-commit {SHA}"
 DISARM = "pr merge 7 --repo kivarsha/changelog --disable-auto"
 READY = "pr ready 7 --repo kivarsha/changelog"
@@ -19,6 +21,9 @@ WORK = [
 CHECKS = [{"name": name, "state": "SUCCESS"} for name in ("ci-core", "ci-ios")]
 RUNS = [{"name": item["name"], "status": "completed", "conclusion": "success", "app": {"id": 1}}
         for item in CHECKS]
+PINS = [{"context": name, "integration_id": 123} for name in TRUSTED]
+BOUND = [{"name": name, "status": "completed", "conclusion": "success", "app": {"id": 123},
+          "head_sha": SHA, "external_id": f"factory:v1:7:{BASE}:{SHA}"} for name in TRUSTED]
 
 
 class AutoMergeWorkflowTests(unittest.TestCase):
@@ -38,6 +43,8 @@ class AutoMergeWorkflowTests(unittest.TestCase):
         event_pull_requests=None, associated_prs=None, failed_merge_state=None, using_app=True,
         verified=False, timeline=WORK, inline=(), checks=CHECKS, runs=RUNS, after_checks=None,
         after_ready=None, required=("ci-core", "ci-ios"), after_disarm=None, sweep=(7,), ready_timeline=None,
+        pins=(), merge_state="CLEAN", after_arm=None, fail_api="", writer="", ready_runs=None, extra_rules=(),
+        ready_rules=None, second_runs=None,
     ):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -45,17 +52,26 @@ class AutoMergeWorkflowTests(unittest.TestCase):
             (root / "after.json").write_text(json.dumps(failed_merge_state or pull))
             (root / "associated.json").write_text(json.dumps(associated_prs or [{"number": 7}]))
             for name, value in {
-                "timeline": [timeline], "inline": [inline], "checks": checks, "runs": [{"check_runs": runs}],
+                "timeline": [timeline], "inline": [inline], "checks": checks,
+                "runs": [{"check_runs": runs, "total_count": len(runs)}],
                 "rules": [[{"type": "required_status_checks", "parameters": {
-                    "required_status_checks": [{"context": n, "integration_id": 1} for n in required],
-                }}]], "after-ready": after_ready or pull | {"draft": False},
+                    "required_status_checks": [{"context": n, "integration_id": 1} for n in required] + list(pins),
+                }}, *extra_rules]], "after-ready": after_ready or pull | {"draft": False},
                 "after-disarm": after_disarm or pull | {"auto_merge": None},
+                "merge-state": {"mergeStateStatus": merge_state, "headRefOid": SHA, "baseRefOid": BASE},
+                "after-arm": after_arm or pull | {"state": "closed"},
             }.items():
                 (root / name).write_text(json.dumps(value))
             if after_checks is not None:
                 (root / "after-checks").write_text(json.dumps(after_checks))
             if ready_timeline is not None:
                 (root / "ready-timeline").write_text(json.dumps([ready_timeline]))
+            if ready_runs is not None:
+                (root / "ready-runs").write_text(json.dumps([{"check_runs": ready_runs, "total_count": len(ready_runs)}]))
+            if second_runs is not None:
+                (root / "second-runs").write_text(json.dumps([{"check_runs": second_runs, "total_count": len(second_runs)}]))
+            if ready_rules is not None:
+                (root / "ready-rules").write_text(json.dumps(ready_rules))
             event = {}
             if event_name == "workflow_run":
                 event["workflow_run"] = {
@@ -68,6 +84,7 @@ class AutoMergeWorkflowTests(unittest.TestCase):
             gh.write_text(
                 "#!/bin/sh\n"
                 "cd \"$FIXTURE_ROOT\" || exit 1\n"
+                "case \"$*\" in *\"$FAIL_API\"*) [ -z \"$FAIL_API\" ] || exit 1 ;; esac\n"
                 "case \"$1\" in\n"
                 "  api)\n"
                 "    case \"$*\" in\n"
@@ -76,16 +93,22 @@ class AutoMergeWorkflowTests(unittest.TestCase):
                 "      *\"issues/7/timeline?per_page=100\") cat timeline ;;\n"
                 "      *\"pulls/7/comments?per_page=100\") cat inline ;;\n"
                 "      *\"rules/branches/main\") cat rules ;;\n"
+                "      'api apps/github-actions --jq .id') echo 15368 ;;\n"
                 f"      *\"commits/{SHA}/check-runs?filter=latest&per_page=100\") cat runs ;;\n"
                 "      *pulls/7|*pulls/8) nr=${2##*/}; if [ -f failed ]; then cat after.json; "
+                "elif [ -f \"armed-$nr\" ]; then [ \"$FAIL_API\" != after-arm ] && cat after-arm; "
                 "elif [ -f \"disarmed-$nr\" ]; then cat after-disarm; "
                 "elif [ -f ready ]; then cat after-ready; else cat pull.json; fi ;;\n"
                 "      *) echo \"unmatched API: $*\" >&2; exit 1 ;;\n"
                 "    esac ;;\n"
-                "  pr) shift; if [ \"$1\" = checks ]; then [ ! -f after-checks ] || mv after-checks pull.json; "
+                "  pr) shift; if [ \"$1\" = view ]; then cat merge-state; exit; fi; "
+                "if [ \"$1\" = checks ]; then [ ! -f after-checks ] || mv after-checks pull.json; "
+                "if [ \"$2\" = 8 ] && [ -f second-runs ]; then mv second-runs runs; fi; "
                 "cat checks; exit 0; fi; printf 'pr %s\\n' \"$*\" >> calls; "
                 "if [ \"$FAIL_MERGE\" = true ]; then touch failed; exit 1; fi; "
-                "case \"$*\" in ready*) touch ready; [ ! -f ready-timeline ] || mv ready-timeline timeline ;; "
+                "case \"$*\" in ready*) touch ready; [ ! -f ready-timeline ] || mv ready-timeline timeline; "
+                "[ ! -f ready-rules ] || mv ready-rules rules; "
+                "[ ! -f ready-runs ] || mv ready-runs runs ;; *--match-head-commit*) touch \"armed-$2\" ;; "
                 "*--disable-auto) touch \"disarmed-$2\" ;; esac ;;\n"
                 "  *) exit 1 ;;\n"
                 "esac\n"
@@ -97,6 +120,7 @@ class AutoMergeWorkflowTests(unittest.TestCase):
                 "GH_REPO": "kivarsha/changelog", "EVENT_NAME": event_name,
                 "RUN_SHA": run_sha, "RUN_CONCLUSION": conclusion,
                 "ALLOWED_AUTHORS": '["kivarsha"]',
+                "FACTORY_APP_ID": writer, "FAIL_API": fail_api,
                 "USING_APP": str(using_app).lower(), "MIGRATION_VERIFIED": str(verified).lower(),
                 "SWEEP": "\n".join(map(str, sweep)),
                 "FAIL_MERGE": str(failed_merge_state is not None).lower(),
@@ -107,7 +131,7 @@ class AutoMergeWorkflowTests(unittest.TestCase):
 
     def eligible_pull(self, **overrides):
         pull = {
-            "state": "open", "base": {"ref": "main"}, "head": {
+            "state": "open", "base": {"ref": "main", "sha": BASE}, "head": {
                 "sha": SHA, "repo": {"full_name": "kivarsha/changelog"},
             },
             "draft": False, "labels": [],
@@ -227,6 +251,63 @@ class AutoMergeWorkflowTests(unittest.TestCase):
             self.assertEqual(self.execute(pull, timeline=timeline, event_name="schedule"), (0, []))
             self.assertEqual(self.execute(pull | {"auto_merge": LEGACY}, timeline=timeline), (0, [DISARM]))
         self.assertEqual(self.execute(pull | {"assignees": []}, timeline=[], event_name="schedule"), (0, [ARM]))
+
+    def hardened(self, pull=None, **options):
+        opts = {"pins": PINS, "checks": CHECKS + [{"name": n, "state": "SUCCESS"} for n in TRUSTED],
+                "runs": RUNS + BOUND}
+        return self.execute(pull or self.eligible_pull(), **(opts | options))
+
+    def test_only_complete_dedicated_app_pins_allow_enforcement(self):
+        queued = self.eligible_pull(auto_merge={"enabled_by": {"login": "owner"}})
+        self.assertEqual(self.hardened(queued, writer="124"), (0, [DISARM, ARM]))
+        for options in ({"pins": PINS[:1]}, {"pins": PINS + PINS[:1]}, {"writer": "123"},
+                        {"pins": [p | {"integration_id": None} for p in PINS]},
+                        {"pins": [p | {"integration_id": 15368} for p in PINS]},
+                        {"pins": PINS[:3] + [PINS[3] | {"integration_id": 124}]},
+                        {"extra_rules": [{"type": "merge_queue"}]}):
+            with self.subTest(options=options):
+                status, calls = self.hardened(queued, **options)
+                self.assertNotEqual(status, 0)
+                self.assertEqual(calls, [DISARM])
+
+    def test_bound_runs_must_be_unique_successful_and_current_for_this_pr(self):
+        queued = self.eligible_pull(auto_merge=LEGACY)
+        for replacement in ([], [BOUND[0], BOUND[0]], [BOUND[0] | {"app": {"id": 999}}],
+                            [BOUND[0] | {"status": "in_progress"}], [BOUND[0] | {"conclusion": "failure"}],
+                            [BOUND[0] | {"head_sha": BASE}], [BOUND[0] | {"external_id": f"factory:v1:8:{BASE}:{SHA}"}],
+                            [BOUND[0] | {"external_id": f"factory:v1:7:{SHA}:{SHA}"}]):
+            with self.subTest(replacement=replacement):
+                self.assertEqual(self.hardened(queued, verified=True, runs=RUNS + BOUND[1:] + replacement), (0, [DISARM]))
+
+    def test_enforced_rechecks_at_ready_and_arm(self):
+        draft = self.eligible_pull(draft=True, assignees=[{"id": 198982749}])
+        changed = draft | {"base": {"ref": "main", "sha": "c" * 40}}
+        self.assertEqual(self.hardened(draft), (0, [READY, ARM]))
+        self.assertEqual(self.hardened(draft, after_checks=changed), (0, []))
+        self.assertEqual(self.hardened(draft, after_ready=changed | {"draft": False}), (0, [READY]))
+        self.assertEqual(self.hardened(draft, ready_runs=RUNS), (0, [READY]))
+        new_rules = [[{"type": "required_status_checks", "parameters": {"required_status_checks": PINS}}]]
+        self.assertEqual(self.execute(draft, ready_rules=new_rules), (0, [READY]))
+        self.assertEqual(self.hardened(after_checks=changed | {"draft": False}), (0, []))
+        for state in ("BEHIND", "BLOCKED", "UNKNOWN"):
+            self.assertEqual(self.hardened(merge_state=state), (0, []))
+        self.assertEqual(self.hardened(after_arm=self.eligible_pull(auto_merge=LEGACY)), (0, [ARM, DISARM]))
+
+    def test_enforced_legacy_migration_requires_verified_app_and_one_slot(self):
+        legacy = self.eligible_pull(auto_merge=LEGACY)
+        for options in ({"verified": False}, {"verified": True, "using_app": False}):
+            self.assertEqual(self.hardened(legacy, **options), (0, [DISARM]))
+        second_runs = RUNS + [run | {"external_id": f"factory:v1:8:{BASE}:{SHA}"} for run in BOUND]
+        self.assertEqual(self.hardened(legacy, verified=True, event_name="schedule", sweep=(7, 8), second_runs=second_runs),
+                         (0, [DISARM, ARM, DISARM.replace("merge 7", "merge 8")]))
+
+    def test_enforced_api_failures_withdraw_unsafe_requests(self):
+        legacy = self.eligible_pull(auto_merge=LEGACY)
+        for path in ("rules/branches/main", "apps/github-actions", "api repos/kivarsha/changelog/pulls/7",
+                     "check-runs?", "pr checks", "pr view", "after-arm"):
+            with self.subTest(path=path):
+                _, calls = self.hardened(legacy, verified=True, fail_api=path)
+                self.assertEqual(calls, [DISARM, ARM, DISARM] if path == "after-arm" else [DISARM])
 
 
 if __name__ == "__main__":

@@ -123,17 +123,13 @@ class RetroTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             retro.ledger([comment], SUNDAY)
 
-    def test_guardrail_review_includes_rename_source_without_disclosing_paths(self):
-        with patch.object(retro, "run", side_effect=[
-                '[{"number":7},{"number":8}]', '[["ordinary.txt","scripts/factory/moved.py"]]',
-                '[["README.md",null]]']) as read:
-            text = retro.guardrail_reviews("sample/repo", SUNDAY)
-        self.assertIn("merged:2026-12-28..2027-01-03 base:main", read.call_args_list[0].args)
-        self.assertEqual(text, "Review merged factory guardrail changes: #7.")
-
-    def test_guardrail_lookup_failure_links_to_merged_prs(self):
-        with patch.object(retro, "run", side_effect=RuntimeError()):
-            self.assertIn("Check this week's merges", retro.guardrail_reviews("sample/repo", SUNDAY))
+    def test_guardrail_link_requires_current_bot_report(self):
+        report = issue(7) | {"body": "<!-- factory-guardrail:weekly:v1:2026-12-28 -->\nSynthetic"}
+        others = [report | {"user": {"id": 7}}, report | {"pull_request": {}},
+                  report | {"body": report["body"].replace("12-28", "12-21")}]
+        with patch.object(retro, "api", side_effect=[others, others + [report]]):
+            self.assertIsNone(retro.guardrail_reviews("sample/repo", SUNDAY))
+            self.assertEqual(retro.guardrail_reviews("sample/repo", SUNDAY), "Review the weekly guardrail report: #7.")
 
 
 if __name__ == "__main__":

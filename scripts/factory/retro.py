@@ -7,7 +7,6 @@ import os
 from statistics import median
 from urllib.parse import urlencode
 
-from scripts.factory.diff_inventory import classify
 from scripts.factory.metrics import KEYS, collect
 from scripts.factory.watchdog import BOT_ID, api, run, timestamp
 
@@ -111,25 +110,13 @@ def publish_proposals(repo, records, sunday, now):
 
 
 def guardrail_reviews(repo, sunday):
-    window = f"{sunday - 6 * DAY}..{sunday}"
-    search = f"merged:{window} base:main"
-    try:
-        pulls = json.loads(run("pr", "list", "--repo", repo, "--state", "merged", "--search", search,
-                               "--limit", "101", "--json", "number"))
-        if len(pulls) > 100:
-            raise ValueError("review window exceeds lookup limit")
-        changes = []
-        for pull in pulls:
-            number = int(pull["number"])
-            paths = json.loads(run("api", "--paginate", "--slurp", f"repos/{repo}/pulls/{number}/files?per_page=100",
-                                   "--jq", "[.[][] | [.filename, .previous_filename]]"))
-            # GitHub truncates at 3,000 files. Ask for review if the diff could be incomplete.
-            if len(paths) >= 3000 or classify([("M", p) for pair in paths for p in pair if p])["control_plane"]:
-                changes.append(f"#{number}")
-        return "Review merged factory guardrail changes: " + ", ".join(changes) + "." if changes else None
-    except (RuntimeError, ValueError, KeyError):
-        query = urlencode({"q": f"is:pr {search}"})
-        return f"Guardrail lookup was incomplete. [Check this week's merges](https://github.com/{repo}/pulls?{query})."
+    marker = f"<!-- factory-guardrail:weekly:v1:{sunday - 6 * DAY} -->\n"
+    query = urlencode({"creator": "github-actions[bot]", "since": f"{sunday + DAY}T00:00:00Z"})
+    for issue in api(f"repos/{repo}/issues?state=open&{query}&per_page=100", paginate=True):
+        if ("pull_request" not in issue and issue["user"]["id"] == BOT_ID and
+                (issue.get("body") or "").startswith(marker)):
+            return f"Review the weekly guardrail report: #{int(issue['number'])}."
+    return None
 
 
 def digest(repo, links, expiry, today, guardrails=None):

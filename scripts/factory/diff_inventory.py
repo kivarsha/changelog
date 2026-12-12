@@ -25,22 +25,24 @@ _CONTROL = (
     ".gitleaks*",
     ".swiftlint*",
     "codeowners",
-    "scripts/factory/*",
-    "scripts/install-ci-tools.sh",
-    "scripts/repo-settings/*",
+    "scripts/*",
+    "tests/test_agent_checks.py",
     "tests/test_assignment_isolation.py",
     "tests/test_diff_inventory.py",
     "tests/test_canary_probe.py",
     "tests/test_ci_concurrency.py",
+    "tests/test_command_acks.py",
     "tests/test_auto_merge_workflow.py",
     "tests/test_decisions.py",
     "tests/test_factory_assignment.py",
     "tests/test_grant.py",
+    "tests/test_guardrail_report.py",
     "tests/test_metrics.py",
     "tests/test_planner.py",
     "tests/test_privacy.py",
     "tests/test_repo_settings.py",
     "tests/test_retro.py",
+    "tests/test_trusted_*.py",
     "tests/test_watchdog.py",
     "tests/workflow_invariants_test.rb",
 )
@@ -101,6 +103,40 @@ _SENSITIVE = (
     "*/project.yml",
 )
 _BOUNDARY = ("packages/core/sources/*", "packages/core/package.swift")
+_SWIFT_SHADOW_INPUTS = (
+    "app/*",
+    "packages/*",
+    ".github/codeql*",
+    ".github/workflows/codeql-swift-shadow.yml",
+    ".github/workflows/ci-ios.yml",
+)
+_SWIFT_SHADOW_INPUT_NAMES = (
+    "*.swift",
+    "package.resolved",
+    "project.yml",
+    "project.yaml",
+    "*xcodegen*.yml",
+    "*xcodegen*.yaml",
+    "*.xcconfig",
+    ".swift-version",
+    ".xcode-version",
+    ".tool-versions",
+    "codeql*.yml",
+    "codeql*.yaml",
+)
+_SWIFT_SHADOW_UNRELATED = (
+    "docs/*.md",
+    "readme.md",
+    "agents.md",
+    "security.md",
+    "scripts/factory/*.py",
+    "scripts/factory/*.rb",
+    "tests/*.py",
+    "tests/*.rb",
+    ".github/workflows/*.yml",
+    ".github/workflows/*.yaml",
+    ".github/workflows/*.md",
+)
 
 
 def _matches(path, patterns):
@@ -147,7 +183,18 @@ def _git(*args):
     ).stdout
 
 
-def main(args):
+def swift_shadow_needed(changes):
+    """Skip only known non-inputs; build inputs take precedence."""
+    return any(
+        status == "T"
+        or _matches(path, _SWIFT_SHADOW_INPUTS)
+        or _matches(path.rsplit("/", 1)[-1], _SWIFT_SHADOW_INPUT_NAMES)
+        or not _matches(path, _SWIFT_SHADOW_UNRELATED)
+        for status, path in changes
+    )
+
+
+def read_changes(args):
     if len(args) != 2 or not all(_SHA.fullmatch(sha) for sha in args):
         raise ValueError("Expected complete base and head commit IDs.")
     for sha in args:
@@ -161,7 +208,14 @@ def main(args):
         if status not in (b"A", b"M", b"D", b"T") or not path:
             raise ValueError("Unexpected diff entry.")
         changes.append((status.decode("ascii"), path.decode("utf-8", errors="surrogateescape")))
-    print(json.dumps(classify(changes)))
+    return changes
+
+
+def main(args):
+    if args[:1] == ["--swift-shadow"]:
+        print("run" if swift_shadow_needed(read_changes(args[1:])) else "skip")
+    else:
+        print(json.dumps(classify(read_changes(args))))
 
 
 if __name__ == "__main__":

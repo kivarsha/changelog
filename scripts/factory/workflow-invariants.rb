@@ -6,7 +6,7 @@ require "open3"
 require "yaml"
 
 module FactoryWorkflowInvariants
-  CONTROL_PLANE = %r{\A(?:CODEOWNERS\z|\.gitleaks[^/]*\z|\.swiftlint[^/]*\z|(?:[^/]+/)*factory\.(?:json|ya?ml)\z|config/factory/|scripts/(?:factory/|repo-settings/|install-ci-tools\.sh\z|check\.sh\z)|\.github/|tests/(?:workflow_invariants_test\.rb|test_(?:agent_checks|assignment_isolation|auto_merge_workflow|canary_probe|ci_concurrency|command_acks|decisions|factory_assignment|diff_inventory|grant|metrics|planner|privacy|repo_settings|retro|watchdog)\.py)\z)}i.freeze
+  CONTROL_PLANE = %r{\A(?:CODEOWNERS\z|\.gitleaks[^/]*\z|\.swiftlint[^/]*\z|(?:[^/]+/)*factory\.(?:json|ya?ml)\z|config/factory/|scripts/|\.github/|tests/(?:workflow_invariants_test\.rb|test_(?:agent_checks|assignment_isolation|auto_merge_workflow|canary_probe|ci_concurrency|command_acks|decisions|factory_assignment|diff_inventory|grant|guardrail_report|metrics|planner|privacy|repo_settings|retro|trusted_[^/]+|watchdog)\.py)\z)}i.freeze
   REQUIRED_JOBS = { ".github/workflows/ci.yml" => %w[ci-core], ".github/workflows/ci-ios.yml" => %w[ci-ios] }.freeze
   WRITE_JOBS = {
     ".github/workflows/factory-auto-merge.yml" => "enable",
@@ -27,6 +27,14 @@ module FactoryWorkflowInvariants
     "permission-pull-requests" => "write",
     "permission-workflows" => "write"
   }.freeze
+  CHECK_TOKEN_STEP = {
+    "id" => "issuer", "uses" => TOKEN_ACTION,
+    "with" => {
+      "app-id" => "${{ vars.FACTORY_APP_ID }}",
+      "private-key" => "${{ secrets.FACTORY_CHECK_APP_PRIVATE_KEY }}",
+      "permission-checks" => "write"
+    }
+  }.freeze
   LEVELS = { "none" => 0, "read" => 1, "write" => 2 }.freeze
 
   def self.control_plane?(paths)
@@ -34,6 +42,18 @@ module FactoryWorkflowInvariants
   end
 
   def self.parse(text)
+    stream = Psych.parse_stream(text)
+    raise ArgumentError, "expected one workflow document" unless stream.children.size == 1
+    stream.each do |node|
+      next unless node.is_a?(Psych::Nodes::Mapping)
+
+      names = node.children.each_slice(2).map do |key, _|
+        raise ArgumentError, "invalid mapping key" unless key.is_a?(Psych::Nodes::Scalar)
+
+        key.value.downcase
+      end
+      raise ArgumentError, "ambiguous mapping keys" if names.uniq != names || names.include?("<<")
+    end
     value = YAML.safe_load(text, aliases: false)
     raise ArgumentError, "workflow must be a mapping" unless value.is_a?(Hash)
 
@@ -79,12 +99,21 @@ module FactoryWorkflowInvariants
     events = workflow.fetch("on", workflow[true])
     triggers = events.is_a?(Hash) ? events.keys : Array(events)
     allowed = %w[schedule workflow_dispatch]
-    allowed << "workflow_run" if name == "enable" && events.is_a?(Hash) &&
-      events["workflow_run"] == { "workflows" => ["CI"], "types" => ["completed"] }
+    ci_completion = events.is_a?(Hash) && events["workflow_run"] == { "workflows" => ["CI"], "types" => ["completed"] }
+    allowed << "workflow_run" if ci_completion && %w[enable update_behind].include?(name)
     errors << "#{path}: untrusted factory-write trigger" unless !triggers.empty? && (triggers - allowed).empty?
     main_guard = "github.ref == 'refs/heads/main'"
     guards = [main_guard]
-    guards << "#{main_guard} && !inputs.probe_pr && github.event.schedule != '17 4 * * *'" if name == "update_behind"
+    checkout_ref = "${{ github.sha }}"
+    if name == "update_behind"
+      update_guard = "#{main_guard} && !inputs.probe_pr && github.event.schedule != '17 4 * * *'"
+      if ci_completion
+        guards = ["#{update_guard} && github.event_name != 'workflow_run'"]
+        checkout_ref = "main"
+      else
+        guards << update_guard
+      end
+    end
     errors << "#{path}: factory-write requires main" unless guards.any? { |g| [g, "${{ #{g} }}"].include?(job["if"]) }
     token_steps, other_steps = steps.partition { |step| token_step?(step, name) }
     errors << "#{path}: expected exactly one vetted App token step" unless token_steps.size == 1
@@ -94,7 +123,7 @@ module FactoryWorkflowInvariants
 
       if step.key?("uses")
         checkout = name == "update_behind" && step["uses"].to_s.match?(/\Aactions\/checkout@[0-9a-f]{40}\z/) &&
-          step["with"] == { "ref" => "${{ github.sha }}", "persist-credentials" => false }
+          step["with"] == { "ref" => checkout_ref, "persist-credentials" => false }
         errors << "#{path}: untrusted factory-write action or checkout" unless checkout
       elsif UNTRUSTED_SOURCE.match?(step["run"].to_s)
         errors << "#{path}: fetching or executing PR code is forbidden"
@@ -113,6 +142,25 @@ module FactoryWorkflowInvariants
     end
   end
 
+  def self.untrusted_branch?(workflow)
+    events = workflow.fetch("on", workflow[true])
+    return %w[pull_request push].include?(events) if events.is_a?(String)
+    return !(events & %w[pull_request push]).empty? if events.is_a?(Array)
+    raise ArgumentError, "invalid workflow events" unless events.is_a?(Hash)
+
+    push = events["push"]
+    main_only = push.is_a?(Hash) && push["branches"] == ["main"] &&
+      (push.keys - %w[branches paths paths-ignore]).empty?
+    events.key?("pull_request") || (events.key?("push") && !main_only)
+  end
+
+  def self.check_keys(mapping, fields)
+    raise ArgumentError, "expected mapping" unless mapping.is_a?(Hash)
+    raise ArgumentError, "ambiguous workflow keys" if mapping.keys.any? do |key|
+      key.is_a?(String) && fields.include?(key.downcase) && key != key.downcase
+    end
+  end
+
   def self.workflow_run_event?(workflow)
     events = workflow.fetch("on", workflow[true])
     events == "workflow_run" ||
@@ -120,14 +168,55 @@ module FactoryWorkflowInvariants
       (events.is_a?(Hash) && events.key?("workflow_run"))
   end
 
+  def self.workflow_run_only?(events)
+    events == "workflow_run" || events == ["workflow_run"] ||
+      (events.is_a?(Hash) && events.keys == ["workflow_run"])
+  end
+
+  def self.check_publisher?(path, name, environment, events, job)
+    path == ".github/workflows/factory-trusted-checks.yml" && name == "publish" && environment == "factory" &&
+      events == { "workflow_run" => { "workflows" => ["CI"], "types" => ["completed"] } } &&
+      job["needs"] == "evaluate" && job["if"] == "github.ref == 'refs/heads/main' && needs.evaluate.outputs.report != ''"
+  end
+
+  def self.preserves_preflight?(workflow, original)
+    core = workflow.dig("jobs", "ci-core")
+    base_core = original.dig("jobs", "ci-core")
+    return false unless core.is_a?(Hash) && base_core.is_a?(Hash) && core["steps"].is_a?(Array)
+
+    # Execution settings can suppress the guard even when its script stays intact.
+    execution = %w[needs runs-on container services strategy defaults env]
+    workflow.slice("defaults", "env") == original.slice("defaults", "env") &&
+      workflow.dig("jobs", "ci-preflight") == original.dig("jobs", "ci-preflight") &&
+      core.slice(*execution) == base_core.slice(*execution) &&
+      core["steps"].first == base_core.fetch("steps").first
+  end
+
   def self.validate(path, text, base_text, trusted_environments)
     workflow = parse(text)
+    check_keys(workflow, %w[on jobs permissions defaults env])
+    events = workflow.fetch("on", workflow[true])
+    check_keys(events, %w[pull_request pull_request_target workflow_run push]) if events.is_a?(Hash)
+    raise ArgumentError, "ambiguous workflow events" if workflow.key?("on") && workflow.key?(true)
     errors = []
+    errors << "#{path}: pull_request_target is forbidden" if target_event?(workflow)
     root_permissions = permissions(workflow["permissions"])
     errors << "#{path}: top-level permissions must be empty" unless root_permissions.empty?
 
     jobs = workflow["jobs"]
-    raise ArgumentError, "jobs must be a mapping" unless jobs.is_a?(Hash)
+    raise ArgumentError, "jobs must be a nonempty mapping" unless jobs.is_a?(Hash) && !jobs.empty?
+
+    if REQUIRED_JOBS.key?(path) && base_text
+      original = parse(base_text)
+      if path == ".github/workflows/ci.yml" && original.fetch("jobs").key?("ci-preflight") && !preserves_preflight?(workflow, original)
+        errors << "#{path}: preserve protected preflight and its prerequisite success guard"
+      end
+      base_events = original.fetch("on", original[true])
+      if base_events.is_a?(Hash) && base_events.key?("pull_request")
+        errors << "#{path}: preserve required pull request trigger" unless
+          events.is_a?(Hash) && events.key?("pull_request") && events["pull_request"] == base_events["pull_request"]
+      end
+    end
 
     REQUIRED_JOBS.fetch(path, []).each do |name|
       errors << "#{path}: required job missing" unless jobs.key?(name)
@@ -135,9 +224,18 @@ module FactoryWorkflowInvariants
     errors << "#{path}: top-level secret reference" if secret_reference?(workflow.reject { |key, _| key == "jobs" })
     jobs.each do |name, job|
       raise ArgumentError, "job must be a mapping" unless job.is_a?(Hash)
+      check_keys(job, %w[name if needs continue-on-error steps permissions secrets environment uses runs-on container services strategy defaults env])
+      if REQUIRED_JOBS.fetch(path, []).include?(name)
+        errors << "#{path}: required job renamed or skippable" unless job.fetch("name", name) == name &&
+          ((!job.key?("needs") && !job.key?("if")) || ["always()", "${{ always() }}", "!cancelled()", "${{ !cancelled() }}"].include?(job["if"])) &&
+          job.fetch("continue-on-error", false) == false
+      end
 
       effective = job.key?("permissions") ? permissions(job["permissions"]) : root_permissions
       errors << "#{path}: CI jobs must not have write permissions" if REQUIRED_JOBS.key?(path) && effective.value?(2)
+      if untrusted_branch?(workflow) && (effective.value?(2) || secret_reference?(job))
+        errors << "#{path}: untrusted branches must not receive secrets or write permissions"
+      end
       errors << "#{path}: inherited reusable-workflow secrets are forbidden" if job["secrets"] == "inherit"
       environment = job["environment"]
       environment = environment["name"] if environment.is_a?(Hash)
@@ -148,6 +246,7 @@ module FactoryWorkflowInvariants
       end
       steps = job["steps"] || []
       raise ArgumentError, "steps must be a sequence" unless steps.is_a?(Array)
+      steps.each { |step| check_keys(step, %w[uses run with]) }
 
       if write_job
         errors << "#{path}: expected verified factory-write environment" unless
@@ -155,7 +254,11 @@ module FactoryWorkflowInvariants
         errors.concat(write_job_errors(path, name, workflow, job, steps))
       else
         errors << "#{path}: factory-write job is not allowlisted" if environment.to_s.casecmp?("factory-write")
-        if secret_reference?(job) { |secret| secret.nil? || secret.casecmp?("FACTORY_APP_PRIVATE_KEY") }
+        monitored = job
+        if check_publisher?(path, name, environment, events, job) && steps.count(CHECK_TOKEN_STEP) == 1
+          monitored = job.merge("steps" => steps - [CHECK_TOKEN_STEP])
+        end
+        if secret_reference?(monitored) { |secret| secret.nil? || %w[FACTORY_APP_PRIVATE_KEY FACTORY_CHECK_APP_PRIVATE_KEY].include?(secret.upcase) }
           errors << "#{path}: private key or dynamic secrets access is forbidden"
         end
       end
@@ -172,11 +275,16 @@ module FactoryWorkflowInvariants
       end
       if workflow_run_event?(workflow)
         steps.each do |step|
-          next unless step.is_a?(Hash) && step["uses"].is_a?(String) && step["uses"].start_with?("actions/checkout@")
+          action = step["uses"].to_s.downcase
+          errors << "#{path}: workflow_run must not consume run artifacts" if action.start_with?("actions/download-artifact@")
+          next unless action.start_with?("actions/checkout@")
 
           options = step["with"].is_a?(Hash) ? step["with"] : {}
-          errors << "#{path}: workflow_run checkout must use main or a full commit SHA" unless
-            options["ref"].is_a?(String) && options["ref"].match?(/\A(?:main|[0-9a-f]{40}(?:[0-9a-f]{24})?)\z/)
+          check_keys(options, %w[ref repository])
+          trusted_ref = ["main", "${{ github.workflow_sha }}"].include?(options["ref"]) ||
+            (workflow_run_only?(events) && options["ref"] == "${{ github.sha }}")
+          errors << "#{path}: workflow_run checkout must use protected policy" unless trusted_ref
+          errors << "#{path}: workflow_run checkout must use the current repository" if options.key?("repository")
         end
       end
       if target_event?(workflow) || workflow_run_event?(workflow)
@@ -197,7 +305,38 @@ module FactoryWorkflowInvariants
     stdout
   end
 
+  # stdin carries API blobs as data. Never load a file named by the PR.
+  def self.overlay
+    data = JSON.parse($stdin.read)
+    base = git("rev-parse", "HEAD").strip
+    return 1 unless data.fetch("base") == base
+
+    tree = git("ls-tree", "-r", "-z", base, "--", ".github/workflows/").split("\0")
+    workflows = {}
+    tree.each do |entry|
+      stat, path = entry.split("\t", 2)
+      next unless path.end_with?(".yml", ".yaml")
+
+      mode, type, oid = stat.split
+      return 1 unless %w[100644 100755].include?(mode) && type == "blob"
+
+      workflows[path] = git("cat-file", "blob", oid)
+    end
+    original = workflows.dup
+    data.fetch("workflows").each do |change|
+      path = change.fetch("path")
+      return 1 unless change.fetch("old") == original[path] && change.fetch("new").is_a?(String)
+
+      workflows[path] = change["new"]
+    end
+    return 1 unless (REQUIRED_JOBS.keys - workflows.keys).empty?
+
+    workflows.all? { |path, text| validate(path, text, original[path], data.fetch("environments")).empty? } ? 0 : 1
+  end
+
   def self.main(args)
+    return overlay if args == ["--overlay"]
+
     base, head, *trusted_environments = args
     raise ArgumentError, "expected base and head commit SHAs" unless [base, head].all? { |sha| sha&.match?(/\A[0-9a-f]{40}(?:[0-9a-f]{24})?\z/) }
 

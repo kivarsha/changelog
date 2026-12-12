@@ -42,9 +42,25 @@ def _pattern(value):
         raise ValueError("Invalid path pattern")
     if any(char in value for char in ("\0", "\n", "\r", "?", "[", "]")) or "**" in value:
         raise ValueError("Invalid path pattern")
-    if "*" in value and ("/" not in value or len(parts[-1].split("*")[0]) < 3):
+    if "*" in value and (
+        "/" not in value or value.count("*") != 1 or "*" not in parts[-1]
+        or len(parts[-1].split("*")[0]) < 3
+    ):
         raise ValueError("Path pattern is too broad")
     return re.compile(re.escape(value).replace(r"\*", "[^/]*") + r"\Z")
+
+
+def covers(paths, changes):
+    """Match every changed path, including removals and both rename sides."""
+    if not isinstance(paths, list) or not 1 <= len(paths) <= 25 or not changes:
+        return False
+    patterns = [_pattern(path) for path in paths]
+    return all(
+        status in ("A", "M", "D", "T")
+        and isinstance(path, str)
+        and any(pattern.fullmatch(path) for pattern in patterns)
+        for status, path in changes
+    )
 
 
 def evaluate(*, issue_ids, changes, plan, approval, owner, planner, labels, now, prior_uses):
@@ -75,20 +91,12 @@ def evaluate(*, issue_ids, changes, plan, approval, owner, planner, labels, now,
         issue_url = f"https://api.github.com/repos/kivarsha/changelog/issues/{issue}"
         if plan["issue_url"] != issue_url or approval["issue_url"] != issue_url:
             return False
-        if not isinstance(paths, list) or not paths or len(paths) > 25:
-            return False
-        patterns = [_pattern(path) for path in paths]
         if approval["body"].strip() != f"/approve {grant_id}":
             return False
         created = _time(approval["created_at"])
         brief_created = _time(plan["created_at"])
         if not brief_created <= created <= now < created + dt.timedelta(days=7):
             return False
-        return all(
-            status in ("A", "M", "D", "T")
-            and isinstance(path, str)
-            and any(pattern.fullmatch(path) for pattern in patterns)
-            for status, path in changes
-        )
+        return covers(paths, changes)
     except (AttributeError, KeyError, TypeError, ValueError):
         return False
