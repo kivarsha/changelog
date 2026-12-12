@@ -33,7 +33,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           FACTORY_ALLOWED_AUTHORS: ${{ vars.FACTORY_ALLOWED_AUTHORS || '["kivarsha"]' }}
           FACTORY_PRIVACY_DENYLIST: ${{ secrets.FACTORY_PRIVACY_DENYLIST }}
-        run: python3 -m scripts.factory.trusted_checks evaluate
+        run: python3 -I -c 'import runpy, sys; sys.path.append("scripts"); runpy.run_module("factory.trusted_checks", run_name="__main__")' evaluate
 
   publish:
     needs: evaluate
@@ -65,4 +65,4 @@ jobs:
           FACTORY_APP_ID: ${{ vars.FACTORY_APP_ID }}
           FACTORY_ALLOWED_AUTHORS: ${{ vars.FACTORY_ALLOWED_AUTHORS || '["kivarsha"]' }}
           REPORT: ${{ needs.evaluate.outputs.report }}
-        run: python3 -m scripts.factory.trusted_checks publish
+        run: python3 -I -c 'import runpy, sys; sys.path.append("scripts"); runpy.run_module("factory.trusted_checks", run_name="__main__")' publish

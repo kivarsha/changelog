@@ -250,6 +250,7 @@ def publish(run, report):
     for name in CHECKS:
         api("POST", "check-runs", {
             "name": name, "head_sha": report["head"], "status": "completed",
+            "external_id": f"factory:v1:{pr['number']}:{report['base']}:{report['head']}",
             "conclusion": "success" if results[name] and not halted else "failure",
         }, credential="APP_TOKEN")
 

@@ -50,6 +50,11 @@ class WorkflowInvariantsTest < Minitest::Test
     refute_empty check(BASE.sub("contents: read", "contents: write"))
   end
 
+  def test_rejects_ambiguous_permissions_and_step_keys
+    assert_raises(ArgumentError) { check(BASE.sub("permissions: {}", "permissions: write-all\npermissions: {}")) }
+    assert_raises(ArgumentError) { check(BASE.sub("- uses:", "- UsEs:")) }
+  end
+
   def test_rejects_unpinned_action
     refute_empty check(BASE.sub(SHA, "v4"))
   end
@@ -74,9 +79,10 @@ class WorkflowInvariantsTest < Minitest::Test
   end
 
   def test_requires_verified_main_only_environment_for_secret
-    changed = BASE.sub("runs-on: ubuntu-latest", "runs-on: ubuntu-latest\n    environment: factory\n    env:\n      TOKEN: ${{ secrets.TOKEN }}")
+    changed = BASE.sub("[push]", "[schedule]").sub("runs-on: ubuntu-latest", "runs-on: ubuntu-latest\n    environment: factory\n    env:\n      TOKEN: ${{ secrets.TOKEN }}")
     refute_empty check(changed)
     assert_empty check(changed, ["factory"])
+    refute_empty check(changed.sub("[schedule]", "[push]"), ["factory"])
   end
 
   def test_requires_trusted_environment_on_pull_request_target
@@ -97,6 +103,7 @@ class WorkflowInvariantsTest < Minitest::Test
     changed = BASE.sub("[push]", "[workflow_run]")
     refute_empty check(changed)
     assert_empty check(changed.sub("uses: actions/checkout@#{SHA}", "uses: actions/checkout@#{SHA}\n        with:\n          ref: main"))
+    refute_empty check(changed.sub("uses: actions/checkout@#{SHA}", "uses: Actions/Checkout@#{SHA}\n        with:\n          repository: example/other\n          ref: main"))
   end
 
   def test_rejects_inherited_secrets

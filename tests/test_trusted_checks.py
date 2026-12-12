@@ -61,6 +61,7 @@ class IssuerTests(unittest.TestCase):
             for call in api.call_args_list:
                 self.assertEqual(call.args[:2], ("POST", "check-runs"))
                 self.assertEqual(call.args[2]["head_sha"], HEAD)
+                self.assertEqual(call.args[2]["external_id"], f"factory:v1:17:{BASE}:{HEAD}")
                 self.assertEqual(call.kwargs, {"credential": "APP_TOKEN"})
 
     def test_head_ci_success_cannot_override_policy_or_send_failed_privacy_input_to_review(self):
