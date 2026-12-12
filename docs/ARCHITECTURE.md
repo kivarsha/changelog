@@ -39,6 +39,39 @@ flowchart LR
 
 Strict CI live. Trusted scope, privacy, invariants and review gates not enforced.
 
+### Autonomy acceptance gate
+
+Status: unverified. Keep human and laptop recovery available until all three
+conditions hold:
+
+1. Three consecutive UTC days each have a daily canary merged within two
+   hours of issue creation. Link the tick, issue, planner output, assignment,
+   Copilot PR, successful `ci-core` and `ci-ios` runs on the merged PR head,
+   and native merge. A skipped day, a tap, a bypass or a relaxed check breaks
+   the streak.
+2. One weekly drill recovers within 30 minutes. Record the tick that stopped
+   before self-dispatch and suppressed its own wake. Link the first subsequent
+   tick that resumed the sweep through a GitHub event or backup cron. Use
+   GitHub timestamps for elapsed time. A manual restart fails the drill.
+3. The preceding 72 hours have zero human or laptop dispatches. Missing
+   history is unknown, not zero.
+
+Only then report **verified autonomous**. A green isolation probe or an
+ordinary merged PR does not count as a daily canary.
+
+The [owner's decision](https://github.com/kivarsha/changelog/issues/84#issuecomment-7651784643)
+preauthorizes only the trusted tick's `factory:canary` idea with the canary
+marker and an exact plan to replace one synthetic line in `docs/factory-canary.md`.
+Any deviation takes the normal planning and approval path. A label or copied
+marker alone grants nothing.
+
+The [tick](https://github.com/kivarsha/changelog/issues/82) and
+[stall alert](https://github.com/kivarsha/changelog/issues/83) are pending.
+A missed canary must share the stall alert's single Decisions card per incident.
+The [owner chose GitHub-only recovery](https://github.com/kivarsha/changelog/issues/84#issuecomment-7651497829).
+If both events and backup cron stop, no in-repository job can detect the wedge
+or send a card until GitHub starts another run.
+
 ### Public dashboard
 
 `factory-dashboard.yml` rebuilds the [Pages dashboard](https://kivarsha.github.io/changelog/)
