@@ -7,7 +7,7 @@ import os
 import re
 import subprocess
 import sys
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 
 BOT_ID = 41898282
@@ -18,6 +18,31 @@ REPORT_MARKER = "<!-- factory-watchdog:report:v1 -->"
 STATE_MARKER = "<!-- factory-watchdog:state:v1 "
 PROBE_MARKER = "<!-- factory-watchdog:probe:v1 -->"
 REQUIRED_CHECKS = {"ci-core", "ci-ios"}
+
+
+class GitHubOperationError(RuntimeError):
+    pass
+
+
+def operation_error(args, stderr):
+    status = re.search(r"\bHTTP ([1-5][0-9]{2})\b", stderr, re.IGNORECASE)
+    http = f"HTTP {status.group(1)}" if status else "HTTP status unavailable"
+    operation = "gh operation"
+    repo = os.environ.get("GH_REPO", "")
+    if args and args[0] == "api" and re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo):
+        prefix = f"repos/{repo}/"
+        path = next((urlsplit(arg).path for arg in args[1:] if arg.startswith(prefix)), "")
+        if path.startswith(prefix):
+            parts = path[len(prefix):].split("/")
+            if parts[0] in ("branches", "compare") and len(parts) > 1:
+                parts = [parts[0], "{branch}"]
+            if all(re.fullmatch(r"[A-Za-z0-9_.{}-]+", part) for part in parts):
+                operation = prefix + "/".join(parts)
+    return GitHubOperationError(f"{operation}: {http}")
+
+
+def error_description(error):
+    return str(error) if isinstance(error, GitHubOperationError) else type(error).__name__
 
 
 def timestamp(value):
@@ -38,7 +63,7 @@ def metric(action, number=None):
 def run(*args, allowed=(0,)):
     result = subprocess.run(["gh", *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     if result.returncode not in allowed:
-        raise RuntimeError(f"GitHub operation failed: {args[0]}")
+        raise operation_error(args, result.stderr)
     return result.stdout
 
 
@@ -78,8 +103,10 @@ def check_state(number):
     )
     if result.returncode == 1 and not result.stdout and "no checks reported" in result.stderr:
         return "unknown", None
-    if result.returncode not in (0, 1, 8):
-        raise RuntimeError("GitHub check inspection failed")
+    if result.returncode not in (0, 1, 8) or not result.stdout:
+        status = re.search(r"\bHTTP ([1-5][0-9]{2})\b", result.stderr, re.IGNORECASE)
+        http = f"HTTP {status.group(1)}" if status else "HTTP status unavailable"
+        raise GitHubOperationError(f"graphql/checks: {http}")
     checks = json.loads(result.stdout)
     names = {check["name"] for check in checks}
     if not REQUIRED_CHECKS <= names:
@@ -304,13 +331,13 @@ def main():
             if name != "issues":
                 found.update(result)
         except (KeyError, OSError, TypeError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
-            print(f"Watchdog {name} failed: {type(error).__name__}", file=sys.stderr)
+            print(f"Watchdog {name} failed: {error_description(error)}", file=sys.stderr)
             failures.append(name)
     if not any(name in failures for name in ("branches", "pull requests")):
         try:
             process_report(repo, found, now)
         except (KeyError, OSError, TypeError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
-            print(f"Watchdog report failed: {type(error).__name__}", file=sys.stderr)
+            print(f"Watchdog report failed: {error_description(error)}", file=sys.stderr)
             failures.append("report")
     if failures:
         raise RuntimeError("watchdog reconciliation incomplete")
@@ -320,5 +347,5 @@ if __name__ == "__main__":
     try:
         main()
     except (KeyError, OSError, TypeError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
-        print(f"Watchdog failed: {type(error).__name__}", file=sys.stderr)
+        print(f"Watchdog failed: {error_description(error)}", file=sys.stderr)
         sys.exit(1)
