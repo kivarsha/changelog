@@ -125,7 +125,7 @@ def acknowledge_reaction(number, entries, plan_id, choice, assign_enabled, assig
     if any(item.get("user", {}).get("id") == _BOT and marker in item.get("body", "") for item in entries):
         return
     if result == "ambiguous":
-        message = "@kivarsha Two reactions have the same timestamp. Please remove all but your choice."
+        message = "@kivarsha Two answers have the same timestamp. Please remove all but your choice."
     elif result == "invalid":
         message = "@kivarsha That reaction has no matching option. Please choose an option shown above."
     elif result == "hold":
