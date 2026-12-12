@@ -64,13 +64,21 @@ Fine-grained token requirements are documented for
 [assignment](https://github.github.com/gh-aw/reference/copilot-cloud-agent/#authentication)
 and [inference](https://github.github.com/gh-aw/reference/auth/#copilot_github_token).
 
-For a new decision brief, react 👍 for the recommendation, 🚀 for A, 🎉 for B,
-❤️ for C, 👎 to hold or 😕 to ask a question. Your latest reaction is used;
-if two reactions have the same timestamp, the factory asks you to resolve it.
-Comment when you need more information. Existing `/decide A`, `/decide B`,
-`/decide C` and `/approve` commands still work. Scheduled polling runs every
-five minutes, but GitHub may delay it.
-If Copilot is already assigned, a later reaction does not stop its session.
+Open the pinned **Decisions** issue and react on the comment for your idea.
+👍 accepts the recommendation, 🚀 picks A, 🎉 picks B, ❤️ picks C, 👎 puts
+the idea on hold, and 😕 pauses it for a question. 👀 means the factory saw
+a command. It never approves work.
+
+The source issue links to your brief. Expect one inbox mention for a
+30-minute batch, or an earlier mention if a decision is urgent. The factory
+checks reactions every five minutes, though GitHub may delay a run. Your
+latest reaction counts. If two answers tie, remove the one you don’t want.
+
+To answer by comment, use `/decide kivarsha/changelog#34 A` or
+`/approve kivarsha/changelog#34` in the inbox. Substitute your issue number.
+On the source issue, use `/decide A`, `/decide B`, `/decide C` or `/approve`.
+After you decide, the brief shows your choice and the date. If Copilot has
+already started, putting the issue on hold won’t stop that session.
 
 ## Later hardening
 

@@ -151,6 +151,21 @@ class WatchdogTests(unittest.TestCase):
             watchdog.process_report(repo, found, NOW)
             self.assertIn("No stalled work.", run.call_args.args[-1])
 
+    def test_digest_links_waiting_issues_and_the_bot_inbox(self):
+        issues = [
+            {"number": 12, "user": {"id": watchdog.BOT_ID}, "title": "Decisions",
+             "body": "<!-- factory-decisions-inbox:v1 -->"},
+            {"number": 14, "user": {"id": 1}, "labels": [{"name": "needs:decision"}]},
+            {"number": 16, "user": {"id": 1}, "labels": [{"name": "decision:made"}]},
+        ]
+        with patch.object(watchdog, "api", side_effect=[issues, [{"name": "factory:stalled"}]]), \
+             patch.object(watchdog, "run", return_value='{"number":42}') as run:
+            watchdog.process_report("kivarsha/changelog", {"pr:7": {"fingerprint": SHA, "text": "#7"}}, NOW)
+            body = run.call_args.args[-3]
+            self.assertIn("[Decisions inbox](https://github.com/kivarsha/changelog/issues/12)", body)
+            self.assertIn("Waiting: #14", body)
+            self.assertNotIn("#16", body)
+
     def test_report_waits_two_hours_and_limits_owner_ping(self):
         repo = "kivarsha/changelog"
         found = {"pr:7": {"fingerprint": SHA, "text": "- #7: red checks"}}

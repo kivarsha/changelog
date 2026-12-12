@@ -74,23 +74,26 @@ required checks. Other majors stay blocked until Copilot assigned and reports
 release-note review; Firebase SDK majors need owner decision. Assignment stays
 disabled until its environment PAT passes separate isolation check.
 
-Consequential decisions intended to reach owner in brief on idea issue,
-assigned and mentioning `@kivarsha`. On new briefs, owner reacts 👍 for the
-recommendation, 🚀 for A, 🎉 for B, ❤️ for C, 👎 to hold or 😕 to ask a
-question. The latest owner reaction wins; equal timestamps require clarification.
-The owner may also comment `/decide A`, `/decide B`, `/decide C` or `/approve`.
-Reactions are polled every five minutes; GitHub may delay scheduled runs.
-Changing a reaction after assignment does not stop an active Copilot session.
-One unanswered reminder after 48 hours; one-way
-doors never proceed on silence. Parked briefs lead weekly digest. Guardrail
-changes, halts, generic privacy hits, repeated unrepairable CI failures also
-mention owner; routine work silent. Escalation paths partially implemented.
-Synthetic brief posted; phone-push delivery awaits owner confirmation.
-Reminder exists in candidate workflow; owner-reply processing, weekly digest,
-other escalation triggers not yet verified.
-Conflicting valid owner replies block assignment; remove superseded reply
-before retry. Single reminder also explains conflict resolution; no second
-notification if conflict appears later. If plan verification fails, workflow
+New decision briefs share one pinned **Decisions** issue. Each source gets
+a link to its inbox comment without a mention. The inbox batches notices for
+30 minutes; urgent or blocking decisions can notify the owner immediately.
+The digest links waiting decisions. Legacy source briefs keep their answers.
+
+Only `kivarsha` answers: 👍 accepts the recommended letter, 🚀 selects A,
+🎉 selects B, ❤️ selects C, 👎 holds, and 😕 asks a question. 👀 acknowledges
+receipt only. The owner can also post `/decide A` or `/approve` on the source,
+or `/decide kivarsha/changelog#34 A` or `/approve kivarsha/changelog#34` in
+the inbox. The controller polls every five minutes; GitHub may delay it.
+The latest inbox decision wins. Tied answers need clarification.
+
+`needs:decision` and `decision:made` show status, not authorization. The
+isolated assignment job reads the live owner answer and its source plan
+before assigning. A hold, question, or ambiguous answer blocks assignment.
+High risk and checked sensitive areas still require a decision pending #38.
+GitHub has no atomic check-and-assign operation: a later hold cannot cancel
+an already-started session.
+
+If plan verification fails, workflow
 removes its own unverified plan comment. Allowlisted author can add label to
 retry planning, but prior decision brief blocks replanning, so old reply
 cannot authorize new plan. Then use new issue. Recovery still needs

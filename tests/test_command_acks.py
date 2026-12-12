@@ -24,7 +24,7 @@ class CommandAcknowledgmentTests(unittest.TestCase):
         cls.script = cls.job["steps"][0]["run"]
 
     def run_ack(self, body="/decide A", *, edited=False, enabled=False, existing=False, outsider=False,
-                conflicting=False):
+                conflicting=False, inbox=False, linked=False):
         plan = example() | {"decision_needed": True, "options": ["One", "Two"]}
         timestamp = "2026-01-03T00:00:00Z"
         comment = {"id": 90, "user": {"login": "other" if outsider else "kivarsha"},
@@ -42,11 +42,16 @@ class CommandAcknowledgmentTests(unittest.TestCase):
             comments.append(comment | {"id": 91, "body": "/decide B"})
         if existing:
             comments.append({"user": {"id": 41898282}, "body": "<!-- factory-command-ack:v1:90 -->"})
+        if linked:
+            comments.append({"user": {"id": 41898282}, "body": "<!-- factory-inbox:v1:42:50:51 -->"})
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "comment").write_text(json.dumps(comment))
             (root / "pages").write_text(json.dumps([comments]))
-            (root / "issue").write_text(json.dumps({"state": "open", "labels": [{"name": "needs:decision"}]}))
+            issue = {"state": "open", "labels": [{"name": "needs:decision"}]}
+            if inbox:
+                issue.update(user={"id": 41898282}, body="<!-- factory-decisions-inbox:v1 -->")
+            (root / "issue").write_text(json.dumps(issue))
             mock = root / "gh"
             mock.write_text(
                 "#!/bin/bash\n"
@@ -96,3 +101,10 @@ class CommandAcknowledgmentTests(unittest.TestCase):
         self.assertIn("content=eyes", log)
         self.assertNotIn("content=+1", log)
         self.assertNotIn("body=", log)
+
+    def test_inbox_reconciler_owns_inbox_and_linked_source_replies(self):
+        for kwargs in ({"body": "/approve kivarsha/changelog#5", "inbox": True}, {"linked": True}):
+            status, log = self.run_ack(**kwargs)
+            self.assertEqual(status, 0)
+            self.assertIn("content=eyes", log)
+            self.assertNotIn("body=", log)

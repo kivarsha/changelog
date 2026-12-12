@@ -197,6 +197,14 @@ def process_report(repo, found, now):
         if not key.startswith("branch:") or age(now, entry["since"]) >= timedelta(minutes=30)
     }
     lines = [found[key]["text"] for key in sorted(visible)] or ["No stalled work."]
+    inboxes = [issue["number"] for issue in issues if "pull_request" not in issue and
+               issue["user"]["id"] == BOT_ID and issue.get("title") == "Decisions" and
+               issue.get("body") == "<!-- factory-decisions-inbox:v1 -->"]
+    waiting = sorted(issue["number"] for issue in issues if "pull_request" not in issue and
+                     any(label["name"] == "needs:decision" for label in issue.get("labels", [])))
+    if waiting and len(inboxes) == 1:
+        lines += ["", f"[Decisions inbox](https://github.com/{repo}/issues/{inboxes[0]})",
+                  "Waiting: " + ", ".join(f"#{number}" for number in waiting)]
     body = (REPORT_MARKER + "\n" + STATE_MARKER + json.dumps(state, sort_keys=True) +
             " -->\n\n" + "\n".join(lines))
     if not report:
