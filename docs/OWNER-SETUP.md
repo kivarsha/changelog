@@ -71,6 +71,7 @@ if two reactions have the same timestamp, the factory asks you to resolve it.
 Comment when you need more information. Existing `/decide A`, `/decide B`,
 `/decide C` and `/approve` commands still work. Scheduled polling runs every
 five minutes, but GitHub may delay it.
+If Copilot is already assigned, a later reaction does not stop its session.
 
 ## Later hardening
 

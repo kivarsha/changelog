@@ -172,6 +172,12 @@ class DecisionTests(unittest.TestCase):
             decisions.acknowledge_reaction(2, [marker], 42, ("ambiguous", None, None), True)
             self.assertEqual(calls.call_count, 1)
 
+    def test_hold_does_not_claim_to_pause_an_assigned_agent(self):
+        with patch.object(decisions.subprocess, "run") as calls:
+            decisions.acknowledge_reaction(2, [], 42, ("hold", 101, "-1"), True, assigned=True)
+            self.assertIn("already assigned", calls.call_args.args[0][-1])
+            self.assertNotIn("paused", calls.call_args.args[0][-1])
+
 
 if __name__ == "__main__":
     unittest.main()

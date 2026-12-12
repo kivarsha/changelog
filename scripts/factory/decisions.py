@@ -116,7 +116,7 @@ def reaction_choice(repo, entries, plan_id, brief_time, option_count):
     return choice
 
 
-def acknowledge_reaction(number, entries, plan_id, choice, assign_enabled):
+def acknowledge_reaction(number, entries, plan_id, choice, assign_enabled, assigned=False):
     if not choice:
         return
     result, reaction_id, content = choice
@@ -129,15 +129,20 @@ def acknowledge_reaction(number, entries, plan_id, choice, assign_enabled):
     elif result == "invalid":
         message = "@kivarsha That reaction has no matching option. Please choose an option shown above."
     elif result == "hold":
-        message = "Got it: hold (👎). Assignment is paused."
+        message = ("Got it: hold (👎). Copilot is already assigned; please comment with changes."
+                   if assigned else "Got it: hold (👎). Assignment is paused.")
     elif result == "question":
-        message = "Got it: question (😕). I'll wait for your comment."
+        message = ("Got it: question (😕). Copilot is already assigned; please comment with your question."
+                   if assigned else "Got it: question (😕). I'll wait for your comment.")
     else:
         emoji = {"+1": "👍", "rocket": "🚀", "tada": "🎉", "heart": "❤️"}[content]
         selection = "recommendation" if result == "recommendation" else result
-        status = "Assignment will check your answer." if assign_enabled else (
-            "Waiting for the assignment switch; it starts automatically."
-        )
+        if assigned:
+            status = "Copilot is already assigned; please comment with changes."
+        elif assign_enabled:
+            status = "Assignment will check your answer."
+        else:
+            status = "Waiting for the assignment switch; it starts automatically."
         message = f"Got it: {selection} ({emoji}). {status}"
     subprocess.run(
         ["gh", "issue", "comment", str(number), "--body", f"{message}\n\n{marker}"],
@@ -163,13 +168,14 @@ def main():
                 plan, when, answered, reminded, conflicted, plan_id = state(entries)
                 choice = reaction_choice(repo, entries, plan_id, when, len(plan.options))
                 if sys.argv[1:] == ["reconcile"]:
+                    assigned = any(assignee.get("id") == 198982749 or
+                                   assignee.get("login") == "copilot-swe-agent[bot]"
+                                   for assignee in issue.get("assignees", []))
                     acknowledge_reaction(number, entries, plan_id, choice,
-                                         os.environ.get("FACTORY_ASSIGN_ENABLED") == "true")
+                                         os.environ.get("FACTORY_ASSIGN_ENABLED") == "true", assigned)
                     if (choice and choice[0] in ("recommendation", "A", "B", "C") and
                             os.environ.get("FACTORY_ASSIGN_ENABLED") == "true" and
-                            not any(assignee.get("id") == 198982749 or
-                                    assignee.get("login") == "copilot-swe-agent[bot]"
-                                    for assignee in issue.get("assignees", []))):
+                            not assigned):
                         dispatch_assignment = True
                 if choice:
                     continue

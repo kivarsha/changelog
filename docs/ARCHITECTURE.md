@@ -80,6 +80,7 @@ recommendation, 🚀 for A, 🎉 for B, ❤️ for C, 👎 to hold or 😕 to as
 question. The latest owner reaction wins; equal timestamps require clarification.
 The owner may also comment `/decide A`, `/decide B`, `/decide C` or `/approve`.
 Reactions are polled every five minutes; GitHub may delay scheduled runs.
+Changing a reaction after assignment does not stop an active Copilot session.
 One unanswered reminder after 48 hours; one-way
 doors never proceed on silence. Parked briefs lead weekly digest. Guardrail
 changes, halts, generic privacy hits, repeated unrepairable CI failures also
