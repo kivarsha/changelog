@@ -93,6 +93,12 @@ High risk and checked sensitive areas still require a decision pending #38.
 GitHub has no atomic check-and-assign operation: a later hold cannot cancel
 an already-started session.
 
+An answer clears `factory:parked` only for a decision-specific deferral.
+The bot's unedited parking notice must identify the active parking label
+event and say `Resume when: the owner answers plan comment <plan-id>.`
+An isolation check, dependency, unknown condition or `factory:halt` remains
+in force after the owner answers.
+
 If plan verification fails, workflow
 removes its own unverified plan comment. Allowlisted author can add label to
 retry planning, but prior decision brief blocks replanning, so old reply

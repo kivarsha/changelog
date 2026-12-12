@@ -79,6 +79,8 @@ To answer by comment, use `/decide kivarsha/changelog#34 A` or
 On the source issue, use `/decide A`, `/decide B`, `/decide C` or `/approve`.
 After you decide, the brief shows your choice and the date. If Copilot has
 already started, putting the issue on hold won’t stop that session.
+If you remove an answer and the question reopens, leave a fresh reaction
+or command on the current brief. Check the source link for the full plan.
 
 ## Later hardening
 
