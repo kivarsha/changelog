@@ -4,6 +4,9 @@ on:
     - cron: '*/5 * * * *'
   issue_comment: # zizmor: ignore[dangerous-triggers] live decision state is checked
     types: [created]
+  workflow_run:
+    workflows: [Factory Planner]
+    types: [completed]
   workflow_dispatch:
 
 permissions: {}
@@ -16,6 +19,9 @@ jobs:
   remind:
     if: >-
       github.ref == 'refs/heads/main' &&
+      (github.event_name != 'workflow_run' ||
+       (github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.event == 'issues')) &&
       (github.event_name != 'issue_comment' ||
        (github.event.comment.user.login == 'kivarsha' && !github.event.issue.pull_request))
     runs-on: ubuntu-24.04
@@ -29,7 +35,7 @@ jobs:
         with:
           ref: main
           persist-credentials: false
-      - name: Reconcile reactions and remind once after 48 hours
+      - name: Reconcile decision inbox
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
