@@ -12,8 +12,8 @@ echo "Expected: all external fork contributors require workflow approval."
 gh api "$api/actions/permissions/fork-pr-contributor-approval"
 echo "Expected: zero repository-level secrets."
 gh api "$api/actions/secrets" --jq '{total_count}'
-echo "Expected: factory and factory-assign restricted to main; confirm enforcement on the current plan."
-for environment in factory factory-assign; do
+echo "Expected: factory, factory-assign and factory-write restricted to main; confirm enforcement on the current plan."
+for environment in factory factory-assign factory-write; do
   gh api "$api/environments/$environment" --jq '{name, deployment_branch_policy}'
   gh api --paginate "$api/environments/$environment/deployment-branch-policies" --jq '{branch_policies}'
 done

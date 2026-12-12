@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from scripts.factory import parking, watchdog
+from tests.test_assignment_isolation import WORKFLOWS, load_workflow
 
 
 NOW = datetime(2026, 12, 11, 12, tzinfo=timezone.utc)
@@ -26,6 +27,25 @@ def pull(**overrides):
 
 
 class WatchdogTests(unittest.TestCase):
+    def test_check_permissions_cover_required_status_inspection(self):
+        permissions = load_workflow(WORKFLOWS / "factory-watchdog.yml")["jobs"]["watchdog"]["permissions"]
+        self.assertEqual(permissions["checks"], "read")
+        self.assertEqual(permissions["statuses"], "read")
+
+    def test_api_failure_reports_only_endpoint_and_http_status(self):
+        result = subprocess.CompletedProcess([], 1, "", "secret response body (HTTP 403)")
+        with patch.object(watchdog.subprocess, "run", return_value=result), \
+             patch.dict(os.environ, {"GH_REPO": "kivarsha/changelog"}):
+            with self.assertRaises(watchdog.GitHubOperationError) as failure:
+                watchdog.run("api", "repos/kivarsha/changelog/issues/27/comments?token=secret")
+            self.assertEqual(str(failure.exception), "repos/kivarsha/changelog/issues/27/comments: HTTP 403")
+            self.assertNotIn("secret", watchdog.error_description(failure.exception))
+            error = watchdog.operation_error(
+                ("api", "repos/kivarsha/changelog/branches/secret-branch"), "HTTP 404 secret body"
+            )
+            self.assertEqual(str(error), "repos/kivarsha/changelog/branches/{branch}: HTTP 404")
+            self.assertEqual(watchdog.error_description(RuntimeError("secret")), "RuntimeError")
+
     def test_only_stale_red_or_draft_is_reported(self):
         self.assertTrue(watchdog.stalled(pull(), "red", ago(3), NOW))
         self.assertTrue(watchdog.stalled(pull(draft=True), "unknown", None, NOW))
@@ -54,6 +74,10 @@ class WatchdogTests(unittest.TestCase):
             result.returncode = 2
             with self.assertRaises(RuntimeError):
                 watchdog.check_state(7)
+            result.returncode, result.stdout, result.stderr = 1, "", "secret response (HTTP 403)"
+            with self.assertRaises(watchdog.GitHubOperationError) as failure:
+                watchdog.check_state(7)
+            self.assertEqual(str(failure.exception), "graphql/checks: HTTP 403")
 
     def test_trust_and_branch_limits(self):
         self.assertTrue(watchdog.trusted_pull(pull(), "kivarsha/changelog", {"kivarsha"}))
@@ -101,6 +125,90 @@ class WatchdogTests(unittest.TestCase):
             check.assert_not_called()
             write.assert_not_called()
             run.assert_not_called()
+
+    def test_update_attempt_is_sha_bound_and_never_retried(self):
+        repo = "kivarsha/changelog"
+        listed = pull(auto_merge={"merge_method": "merge"})
+        behind = listed | {"mergeable": True, "mergeable_state": "behind"}
+        for error in (None, watchdog.GitHubOperationError("HTTP 422")):
+            with self.subTest(error=error), \
+                 patch.object(watchdog, "api", side_effect=[[listed, pull(number=8, auto_merge={})], behind]) as api, \
+                 patch.object(watchdog, "metric") as metric, \
+                 patch.object(watchdog, "run") as run:
+                def request(*args):
+                    metric.assert_called_once_with("branch_update_attempted", 7)
+                    if error:
+                        raise error
+                run.side_effect = request
+                if error:
+                    with self.assertRaises(watchdog.GitHubOperationError):
+                        watchdog.update_behind(repo, {"kivarsha"})
+                else:
+                    watchdog.update_behind(repo, {"kivarsha"})
+                self.assertEqual(api.call_count, 2)
+                self.assertEqual(api.call_args.args, (f"repos/{repo}/pulls/7",))
+                run.assert_called_once_with("api", "--method", "PUT", f"repos/{repo}/pulls/7/update-branch",
+                                            "-f", f"expected_head_sha={SHA}")
+
+    def test_updater_rechecks_all_live_gates(self):
+        repo = "kivarsha/changelog"
+        behind = pull(auto_merge={"merge_method": "merge"}, mergeable=True, mergeable_state="behind")
+        for changes in (
+            {"draft": True}, {"auto_merge": None}, {"mergeable": None}, {"mergeable": False},
+            {"mergeable_state": "dirty"}, {"mergeable_state": "blocked"}, {"mergeable_state": "clean"},
+            {"state": "closed"}, {"base": {"ref": "other"}}, {"head": behind["head"] | {"sha": "b" * 40}},
+            {"head": behind["head"] | {"repo": {"full_name": "other/changelog"}}},
+            {"user": {"id": 2, "login": "outside"}}, {"user": {"id": watchdog.DEPENDABOT_ID, "login": "bot"}},
+            {"title": "Blocked: storage", "user": {"id": watchdog.COPILOT_ID, "login": "copilot", "type": "Bot"}},
+            {"title": "Blocked: storage", "user": behind["user"] | {"type": "User"},
+             "assignees": [{"id": watchdog.COPILOT_ID}]},
+            *({"labels": [{"name": label}]} for label in ("factory:halt", "factory:parked", "needs:decision",
+                                                         "factory:major-pending", "factory:blocked")),
+        ):
+            with self.subTest(changes=changes), \
+                 patch.object(watchdog, "api", side_effect=[[behind], behind | changes]), \
+                 patch.object(watchdog, "metric") as metric, patch.object(watchdog, "run") as run:
+                watchdog.update_behind(repo, {"kivarsha"})
+                metric.assert_not_called()
+                run.assert_not_called()
+
+    def test_updater_skips_unarmed_and_accepts_triaged_dependabot(self):
+        behind = pull(user={"id": watchdog.DEPENDABOT_ID, "login": "dependabot[bot]"},
+                      labels=[{"name": "factory:dependabot-ready"}], auto_merge={"merge_method": "merge"},
+                      mergeable=True, mergeable_state="behind")
+        with patch.object(watchdog, "api", side_effect=[[pull(number=1), behind], behind]), \
+             patch.object(watchdog, "metric") as metric, patch.object(watchdog, "run"):
+            watchdog.update_behind("kivarsha/changelog", set())
+            metric.assert_called_once_with("branch_update_attempted", 7)
+
+    def test_both_fallback_flags_survive_later_healthy_or_skipped_jobs(self):
+        def attempt(number, **overrides):
+            return {"id": number, "event": "schedule", "head_repository": {"full_name": "org/repo"}} | overrides
+
+        for merge, update in (("success", "skipped"), ("skipped", "success"), ("success", "success"),
+                              ("skipped", "skipped")):
+            def job(name, conclusion):
+                return {"jobs": [{"name": name, "conclusion": "success", "steps": [
+                    {"name": "Mint factory write token", "conclusion": "success"},
+                    {"name": "Warn on factory token fallback", "conclusion": conclusion}]}]}
+
+            no_mint = job("update_behind", "skipped")
+            no_mint["jobs"][0]["steps"][0]["conclusion"] = "skipped"
+            no_mint["jobs"][0]["conclusion"] = "failure"
+            responses = [{"workflow_runs": [attempt(9, event="pull_request"), attempt(8, head_repository=None),
+                                            attempt(6), attempt(1)]}, job("enable", "skipped"), job("enable", merge),
+                         {"workflow_runs": [attempt(4), attempt(3), attempt(2)]},
+                         {"jobs": [{"name": "update_behind", "conclusion": "skipped"}]},
+                         no_mint, job("update_behind", update)]
+            with self.subTest(merge=merge, update=update), patch.object(watchdog, "api", side_effect=responses) as api:
+                found = watchdog.token_fallbacks("org/repo", NOW)
+                self.assertEqual("token:enable" in found, merge == "success")
+                self.assertEqual("token:update_behind" in found, update == "success")
+                for flag in found.values():
+                    self.assertIn("Downstream CI may not start", flag["text"])
+                for index in (0, 3):
+                    self.assertIn("branch=main&status=completed&created=%3E%3D2026-12-11T11%3A00",
+                                  api.call_args_list[index].args[0])
 
     def test_stale_head_prevents_reporting(self):
         repo = "kivarsha/changelog"
@@ -280,6 +388,7 @@ class WatchdogTests(unittest.TestCase):
         with patch.dict(os.environ, {"GH_REPO": "kivarsha/changelog", "FACTORY_ALLOWED_AUTHORS": '["kivarsha"]'}), \
              patch.object(watchdog, "process_branches", side_effect=RuntimeError), \
              patch.object(watchdog, "process_pulls", return_value={}) as pulls, \
+             patch.object(watchdog, "token_fallbacks", return_value={}), \
              patch.object(watchdog, "process_issues") as issues, \
              patch.object(watchdog, "process_report") as report:
             with self.assertRaises(RuntimeError):
