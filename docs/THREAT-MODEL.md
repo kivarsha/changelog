@@ -154,13 +154,16 @@ automation credential has larger blast radius and must be revocable.
   verification of tested workflow and check issuer. CI also fails if any
   workflow declares `pull_request_target`, preventing regression to
   public-repository startup failure.
-- Use a separate narrowly scoped GitHub App for merging, with no ruleset bypass.
-  Register it only from an owner-controlled computer; the registration helper
-  does not print the one-time code or private key and checks the `factory`
-  environment before storing the key. Its live GitHub flow remains unverified.
-  App-created merges must actually trigger the intended push workflows. Verify
-  App identity, required-check binding and merge behavior experimentally before
-  enabling it. Privileged auto-merge and Dependabot handling run from `main`
+- The factory write App is installed only on `changelog`, with no ruleset
+  bypass. Its private key belongs only in the main-only `factory-write`
+  environment. The merger's `enable` job and watchdog's `update_behind`
+  job give it only to the pinned token action. Neither executes PR-head
+  code. A stolen key could mint tokens up to the installation's full
+  permissions; narrower job tokens do not reduce that risk. Keep it
+  separate from planner and assignment credentials. If minting fails,
+  fall back to `github.token`, warn and flag the fallback in the watchdog.
+  Verify `push` and `pull_request` triggers at their resulting SHAs.
+  Privileged auto-merge and Dependabot handling run from `main`
   on CI `workflow_run` completion, relevant `issue_comment` events and a
   schedule; no PR code or workflow-run artifacts are consumed. Fork-associated
   PRs are resolved from the run head SHA when the event omits its PR list, then

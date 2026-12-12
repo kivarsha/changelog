@@ -22,6 +22,13 @@ open PRs by the run's head SHA and verify each live head. CI rejects any
 workflow that declares `pull_request_target`; GitHub's default public-repo
 policy blocks that event at startup.
 
+The merger's `enable` job uses a short-lived installation token from
+`factory-write` for readiness and native auto-merge. The App has no bypass.
+Its merges can trigger `push` workflows on `main`. After the first verified
+App merge, migrate eligible requests armed by `github-actions[bot]` one at
+a time. Mint failure warns and falls back to `github.token`; merges made
+with that token may not start downstream workflows.
+
 ## Consequences
 Owner accepts residual risk: agent could weaken in-repo guard for future
 PRs. Compensating controls intended for iteration 2, not yet enforced.

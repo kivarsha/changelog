@@ -6,8 +6,22 @@ require "open3"
 require "yaml"
 
 module FactoryWorkflowInvariants
-  CONTROL_PLANE = %r{\A(?:CODEOWNERS\z|\.gitleaks[^/]*\z|\.swiftlint[^/]*\z|(?:[^/]+/)*factory\.(?:json|ya?ml)\z|config/factory/|scripts/(?:factory/|repo-settings/|install-ci-tools\.sh\z|check\.sh\z)|\.github/|tests/(?:workflow_invariants_test\.rb|test_(?:agent_checks|assignment_isolation|auto_merge_workflow|canary_probe|ci_concurrency|command_acks|decisions|factory_assignment|diff_inventory|grant|planner|privacy|register_merge_app|repo_settings|watchdog)\.py)\z)}i.freeze
+  CONTROL_PLANE = %r{\A(?:CODEOWNERS\z|\.gitleaks[^/]*\z|\.swiftlint[^/]*\z|(?:[^/]+/)*factory\.(?:json|ya?ml)\z|config/factory/|scripts/(?:factory/|repo-settings/|install-ci-tools\.sh\z|check\.sh\z)|\.github/|tests/(?:workflow_invariants_test\.rb|test_(?:agent_checks|assignment_isolation|auto_merge_workflow|canary_probe|ci_concurrency|command_acks|decisions|factory_assignment|diff_inventory|grant|planner|privacy|repo_settings|watchdog)\.py)\z)}i.freeze
   REQUIRED_JOBS = { ".github/workflows/ci.yml" => %w[ci-core], ".github/workflows/ci-ios.yml" => %w[ci-ios] }.freeze
+  WRITE_JOBS = {
+    ".github/workflows/factory-auto-merge.yml" => "enable",
+    ".github/workflows/factory-watchdog.yml" => "update_behind"
+  }.freeze
+  TOKEN_ACTION = "actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc"
+  TOKEN_INPUTS = {
+    "private-key" => "${{ secrets.FACTORY_APP_PRIVATE_KEY }}",
+    "client-id" => "${{ vars.FACTORY_APP_CLIENT_ID }}",
+    "owner" => "${{ github.repository_owner }}",
+    "repositories" => "changelog",
+    "permission-contents" => "write",
+    "permission-pull-requests" => "write",
+    "permission-workflows" => "write"
+  }.freeze
   LEVELS = { "none" => 0, "read" => 1, "write" => 2 }.freeze
 
   def self.control_plane?(paths)
@@ -31,16 +45,51 @@ module FactoryWorkflowInvariants
     end
   end
 
-  def self.secret_reference?(value)
+  def self.secret_reference?(value, implicit: false, &forbidden)
     case value
     when String
-      value.scan(/\$\{\{(.*?)\}\}/m).any? { |expression| expression.first.match?(/\bsecrets\b/i) }
+      expressions = implicit ? [value] : value.scan(/\$\{\{((?:'(?:''|[^'])*'|[^'}]|\}(?!\}))*+)\}\}/m).flatten
+      expressions.any? do |expression|
+        expression.scan(/\bsecrets\b(?:\s*\.\s*([a-z_][a-z0-9_]*))?/i).any? { |(name)| forbidden.nil? || forbidden.call(name) }
+      end
     when Hash
-      value.any? { |key, entry| secret_reference?(key) || secret_reference?(entry) }
+      value.any? { |key, entry| secret_reference?(key, &forbidden) || secret_reference?(entry, implicit: key == "if", &forbidden) }
     when Array
-      value.any? { |entry| secret_reference?(entry) }
+      value.any? { |entry| secret_reference?(entry, &forbidden) }
     else
       false
+    end
+
+    def self.token_step?(step)
+      step.is_a?(Hash) && step["uses"] == TOKEN_ACTION && step["id"] == "app-token" &&
+        step["with"] == TOKEN_INPUTS && (step.keys - %w[name id uses with]).empty?
+    end
+
+    def self.write_job_errors(path, name, workflow, job, steps)
+      errors = []
+      events = workflow.fetch("on", workflow[true])
+      triggers = events.is_a?(Hash) ? events.keys : Array(events)
+      allowed = %w[schedule workflow_dispatch]
+      allowed << "workflow_run" if name == "enable" && events.is_a?(Hash) &&
+        events["workflow_run"] == { "workflows" => ["CI"], "types" => ["completed"] }
+      errors << "#{path}: untrusted factory-write trigger" unless !triggers.empty? && (triggers - allowed).empty?
+      main_guard = "github.ref == 'refs/heads/main'"
+      errors << "#{path}: factory-write requires main" unless [main_guard, "${{ #{main_guard} }}"].include?(job["if"])
+      errors << "#{path}: expected exactly one vetted App token step" unless steps.count { |step| token_step?(step) } == 1
+      steps.each do |step|
+        next unless step.is_a?(Hash)
+
+        if token_step?(step)
+          next
+        elsif step.key?("uses")
+          checkout = name == "update_behind" && step["uses"].to_s.match?(/\Aactions\/checkout@[0-9a-f]{40}\z/) &&
+            step["with"] == { "ref" => "${{ github.sha }}", "persist-credentials" => false }
+          errors << "#{path}: untrusted factory-write action or checkout" unless checkout
+        elsif step["run"].to_s.match?(%r{refs/pull/|github\.(?:head_ref|event\.(?:pull_request\.head|workflow_run\.head_sha))|\bgh\s+pr\s+checkout\b|\bgit\b[^\n;&|]*\s(?:fetch|clone|checkout|switch|pull)\b}i)
+          errors << "#{path}: fetching or executing PR code is forbidden"
+        end
+      end
+      errors
     end
   end
 
@@ -82,11 +131,27 @@ module FactoryWorkflowInvariants
       errors << "#{path}: inherited reusable-workflow secrets are forbidden" if job["secrets"] == "inherit"
       environment = job["environment"]
       environment = environment["name"] if environment.is_a?(Hash)
+      errors << "#{path}: dynamic environment name is forbidden" if environment.to_s.include?("${{")
+      write_job = WRITE_JOBS[path] == name
       if secret_reference?(job) && !trusted_environments.include?(environment)
         errors << "#{path}: secret reference outside a verified main-only environment"
       end
       steps = job["steps"] || []
       raise ArgumentError, "steps must be a sequence" unless steps.is_a?(Array)
+
+      if write_job
+        errors << "#{path}: expected verified factory-write environment" unless
+          environment == "factory-write" && trusted_environments.include?(environment)
+        errors.concat(write_job_errors(path, name, workflow, job, steps))
+        # Exempt only the exact private-key input, not the rest of the mint step.
+        scrubbed_steps = steps.map { |step| token_step?(step) ? step.merge("with" => step["with"].reject { |k, _| k == "private-key" }) : step }
+        errors << "#{path}: unexpected factory-write secret reference" if secret_reference?(job.merge("steps" => scrubbed_steps))
+      else
+        errors << "#{path}: factory-write job is not allowlisted" if environment.to_s.casecmp?("factory-write")
+        if secret_reference?(job) { |secret| secret.nil? || secret.casecmp?("FACTORY_APP_PRIVATE_KEY") }
+          errors << "#{path}: private key or dynamic secrets access is forbidden"
+        end
+      end
 
       uses = [job["uses"]] + steps.filter_map { |step| step.is_a?(Hash) ? step["uses"] : nil }
       uses.compact.each do |action|
