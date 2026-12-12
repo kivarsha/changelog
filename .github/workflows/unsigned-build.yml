@@ -1,4 +1,4 @@
-name: Unsigned simulator build
+name: Unsigned iOS build
 on:
   push:
     branches: [main]
@@ -72,3 +72,36 @@ jobs:
           path: ${{ runner.temp }}/Changelog-simulator.zip
           if-no-files-found: error
           retention-days: 7
+      - name: Build unsigned iPhone app
+        run: |
+          xcodebuild -project Changelog.xcodeproj -scheme Changelog \
+            -sdk iphoneos -configuration Debug -destination 'generic/platform=iOS' -arch arm64 \
+            -derivedDataPath "$RUNNER_TEMP/derived" \
+            CODE_SIGNING_ALLOWED=NO build
+      - name: Package device IPA
+        run: |
+          mkdir -p "$RUNNER_TEMP/device-ipa/Payload"
+          ditto "$RUNNER_TEMP/derived/Build/Products/Debug-iphoneos/Changelog.app" \
+            "$RUNNER_TEMP/device-ipa/Payload/Changelog.app"
+          cd "$RUNNER_TEMP/device-ipa"
+          zip -qr "$RUNNER_TEMP/Changelog-unsigned.ipa" Payload
+      - name: Verify unsigned device IPA
+        run: |
+          unzip -q "$RUNNER_TEMP/Changelog-unsigned.ipa" -d "$RUNNER_TEMP/verify-ipa"
+          app="$RUNNER_TEMP/verify-ipa/Payload/Changelog.app"
+          test -f "$app/Info.plist"
+          test -x "$app/Changelog"
+          test ! -e "$app/embedded.mobileprovision"
+          test ! -e "$app/_CodeSignature"
+          if codesign --display "$app" >/dev/null 2>&1; then
+            echo "::error::Expected an unsigned device app."
+            exit 1
+          fi
+          build_version="$(xcrun vtool -arch arm64 -show-build "$app/Changelog")"
+          grep -Eq '^[[:space:]]*platform[[:space:]]+IOS[[:space:]]*$' <<< "$build_version"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Changelog-unsigned-device
+          path: ${{ runner.temp }}/Changelog-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 30

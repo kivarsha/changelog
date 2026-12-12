@@ -171,3 +171,23 @@ verify either trigger.
    auto-merge requests before resuming.
 
 Signing credentials, App Store Connect and TestFlight setup follow hardening.
+
+## Try Changelog on an iPhone
+
+1. Open the latest successful **Unsigned iOS build** run for `main` in GitHub
+   Actions. Download `Changelog-unsigned-device` and extract
+   `Changelog-unsigned.ipa`. GitHub keeps the artifact for 30 days.
+2. Connect your iPhone to your Mac and open [Sideloadly](https://sideloadly.io/).
+   Select the phone, drop in the IPA, and click **Start** with a spare Apple ID.
+   Never enter your main Apple ID. The Mac signs and installs the app; GitHub
+   builds it. If prompted, trust the developer profile under **Settings >
+   General > VPN & Device Management** and enable **Developer Mode** under
+   **Settings > Privacy & Security**.
+3. Free signing expires after 7 days. Run the install again with the same
+   Apple ID to renew it. Apple allows up to 3 registered test devices per free
+   account.
+
+The current app needs no paid capabilities. Free signing cannot test remote
+push, Siri entitlements, Sign in with Apple, Time Sensitive notifications,
+CloudKit, or App Attest. Use a TestFlight build with those capabilities
+configured when you need to test them.
