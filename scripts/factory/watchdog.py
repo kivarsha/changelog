@@ -163,6 +163,84 @@ def process_branches(repo):
     return found
 
 
+def update_candidate(pull, repo, allowed):
+    labels = {label["name"] for label in pull["labels"]}
+    if (not trusted_pull(pull, repo, allowed) or pull["draft"] is not False or
+            pull.get("auto_merge") is None or not safe_branch(pull["head"]["ref"]) or
+            labels & {"factory:halt", "factory:parked", "needs:decision", "factory:rejected",
+                      "factory:major-pending", "factory:blocked", "blocked"}):
+        return False
+    author = pull["user"]
+    copilot = author["id"] == COPILOT_ID and author.get("type") == "Bot"
+    if (pull.get("title", "").startswith("Blocked:") and
+            (copilot or (author.get("type") == "User" and author["login"] in allowed and
+                         any(assignee["id"] == COPILOT_ID for assignee in pull.get("assignees", []))))):
+        return False
+    if author["id"] == DEPENDABOT_ID:
+        return "factory:dependabot-ready" in labels
+    return author["login"] in allowed or copilot
+
+
+def update_behind(repo, allowed):
+    pulls = api(f"repos/{repo}/pulls?state=open&base=main&per_page=100", paginate=True)
+    for listed in pulls:
+        if not update_candidate(listed, repo, allowed):
+            continue
+        sha = listed["head"]["sha"]
+        if not re.fullmatch(r"[0-9a-f]{40}", sha):
+            raise ValueError("invalid pull request head")
+        number = listed["number"]
+        path = f"repos/{repo}/pulls/{number}"
+        live = api(path)
+        if (not update_candidate(live, repo, allowed) or live["head"]["sha"] != sha or
+                live["mergeable"] is not True or live["mergeable_state"] != "behind"):
+            continue
+        metric("branch_update_attempted", number)
+        run("api", "--method", "PUT", f"{path}/update-branch", "-f", f"expected_head_sha={sha}")
+        return
+
+
+def action_pages(path, key):
+    page = 1
+    while True:
+        items = api(f"{path}&per_page=100&page={page}")[key]
+        yield from items
+        if len(items) < 100:
+            return
+        page += 1
+
+
+def recent_fallback(repo, workflow, job_name, now):
+    base = f"repos/{repo}/actions"
+    since = quote(">=" + (now - timedelta(hours=1)).isoformat(), safe="")
+    events = {"workflow_dispatch", "schedule"}
+    if workflow == "factory-auto-merge.yml":
+        events.add("workflow_run")
+    runs = f"{base}/workflows/{workflow}/runs?branch=main&status=completed&created={since}"
+    for item in action_pages(runs, "workflow_runs"):
+        if item["event"] not in events or (item["head_repository"] or {}).get("full_name") != repo:
+            continue
+        jobs = action_pages(f"{base}/runs/{item['id']}/jobs?filter=all", "jobs")
+        if any(step["name"] == "Warn on factory token fallback" and step["conclusion"] == "success"
+               for job in jobs if job["name"] == job_name for step in job.get("steps", [])):
+            return item["id"]
+    return None
+
+
+def token_fallbacks(repo, now):
+    found = {}
+    for workflow, job, operation in (("factory-auto-merge.yml", "enable", "auto-merge"),
+                                     ("factory-watchdog.yml", "update_behind", "branch updates")):
+        run_id = recent_fallback(repo, workflow, job, now)
+        if run_id is not None:
+            found[f"token:{job}"] = {
+                "fingerprint": "github.token",
+                "text": (f"- Factory used `github.token` for {operation} in "
+                         f"[run {run_id}](https://github.com/{repo}/actions/runs/{run_id}). Downstream CI may not start."),
+            }
+    return found
+
+
 def process_pulls(repo, allowed, now):
     found = {}
     pulls = api(f"repos/{repo}/pulls?state=open&base=main&per_page=100", paginate=True)
@@ -304,7 +382,7 @@ def probe_copilot(repo, value):
     metric("copilot_probe", number)
 
 
-def main():
+def main(*, update_only=False):
     repo = os.environ["GH_REPO"]
     probe = os.environ.get("FACTORY_PROBE_PR", "")
     if probe:
@@ -313,6 +391,9 @@ def main():
     allowed = json.loads(os.environ["FACTORY_ALLOWED_AUTHORS"])
     if not isinstance(allowed, list) or not allowed or not all(isinstance(user, str) for user in allowed):
         raise ValueError("invalid author allowlist")
+    if update_only:
+        update_behind(repo, set(allowed))
+        return
     if os.environ.get("FACTORY_CHECK_PARKED") == "true":
         from scripts.factory.parking import sweep
 
@@ -324,6 +405,7 @@ def main():
     for name, operation, args in (
         ("branches", process_branches, (repo,)),
         ("pull requests", process_pulls, (repo, set(allowed), now)),
+        ("token fallbacks", token_fallbacks, (repo, now)),
         ("issues", process_issues, (repo, now, os.environ.get("FACTORY_ASSIGN_ENABLED") == "true")),
     ):
         try:
@@ -333,7 +415,7 @@ def main():
         except (KeyError, OSError, TypeError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
             print(f"Watchdog {name} failed: {error_description(error)}", file=sys.stderr)
             failures.append(name)
-    if not any(name in failures for name in ("branches", "pull requests")):
+    if not any(name in failures for name in ("branches", "pull requests", "token fallbacks")):
         try:
             process_report(repo, found, now)
         except (KeyError, OSError, TypeError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
@@ -345,7 +427,9 @@ def main():
 
 if __name__ == "__main__":
     try:
-        main()
+        if sys.argv[1:] not in ([], ["--update-behind"]):
+            raise ValueError("invalid watchdog arguments")
+        main(update_only=bool(sys.argv[1:]))
     except (KeyError, OSError, TypeError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
         print(f"Watchdog failed: {error_description(error)}", file=sys.stderr)
         sys.exit(1)

@@ -57,8 +57,8 @@ GitHub's default public-repository policy blocks `pull_request_target` runs
 at startup. Auto-merge and Dependabot workflows use trusted `workflow_run`
 after CI, `issue_comment` where needed, and scheduled reconciliation. They
 execute from `main`, inspect live PR state through API, verify run head
-against current PR head, disable any existing auto-merge request before
-re-evaluating that head, and never check out PR code or consume run
+against current PR head, disable auto-merge on a failed CI run for that
+head or an ineligible PR, and never check out PR code or consume run
 artifacts. If `workflow_run.pull_requests` empty, controller searches by head
 SHA and rechecks each live PR. Schedule catches missed events and label
 changes; backstop, not immediate emergency stop.

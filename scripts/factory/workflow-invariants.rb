@@ -13,6 +13,11 @@ module FactoryWorkflowInvariants
     ".github/workflows/factory-watchdog.yml" => "update_behind"
   }.freeze
   TOKEN_ACTION = "actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc"
+  UNTRUSTED_SOURCE = %r{
+    \$\{\{ | refs/pull/ | \b(?:curl|wget)\b |
+    \bgh\s+(?:pr\s+checkout|repo\s+clone|run\s+download)\b |
+    \bgit\b[^\n;&|]*\s(?:fetch|clone|checkout|switch|pull)\b
+  }ix.freeze
   TOKEN_INPUTS = {
     "private-key" => "${{ secrets.FACTORY_APP_PRIVATE_KEY }}",
     "client-id" => "${{ vars.FACTORY_APP_CLIENT_ID }}",
@@ -59,38 +64,43 @@ module FactoryWorkflowInvariants
     else
       false
     end
+  end
 
-    def self.token_step?(step)
-      step.is_a?(Hash) && step["uses"] == TOKEN_ACTION && step["id"] == "app-token" &&
-        step["with"] == TOKEN_INPUTS && (step.keys - %w[name id uses with]).empty?
-    end
+  def self.token_step?(step, job_name)
+    inputs = TOKEN_INPUTS
+    inputs = inputs.merge("permission-checks" => "read", "permission-statuses" => "read") if job_name == "enable"
+    step.is_a?(Hash) && step["uses"] == TOKEN_ACTION && step["id"] == "app-token" &&
+      step["with"] == inputs && step["continue-on-error"] == true &&
+      (step.keys - %w[name id uses with continue-on-error]).empty? && !secret_reference?(step["name"])
+  end
 
-    def self.write_job_errors(path, name, workflow, job, steps)
-      errors = []
-      events = workflow.fetch("on", workflow[true])
-      triggers = events.is_a?(Hash) ? events.keys : Array(events)
-      allowed = %w[schedule workflow_dispatch]
-      allowed << "workflow_run" if name == "enable" && events.is_a?(Hash) &&
-        events["workflow_run"] == { "workflows" => ["CI"], "types" => ["completed"] }
-      errors << "#{path}: untrusted factory-write trigger" unless !triggers.empty? && (triggers - allowed).empty?
-      main_guard = "github.ref == 'refs/heads/main'"
-      errors << "#{path}: factory-write requires main" unless [main_guard, "${{ #{main_guard} }}"].include?(job["if"])
-      errors << "#{path}: expected exactly one vetted App token step" unless steps.count { |step| token_step?(step) } == 1
-      steps.each do |step|
-        next unless step.is_a?(Hash)
+  def self.write_job_errors(path, name, workflow, job, steps)
+    errors = []
+    events = workflow.fetch("on", workflow[true])
+    triggers = events.is_a?(Hash) ? events.keys : Array(events)
+    allowed = %w[schedule workflow_dispatch]
+    allowed << "workflow_run" if name == "enable" && events.is_a?(Hash) &&
+      events["workflow_run"] == { "workflows" => ["CI"], "types" => ["completed"] }
+    errors << "#{path}: untrusted factory-write trigger" unless !triggers.empty? && (triggers - allowed).empty?
+    main_guard = "github.ref == 'refs/heads/main'"
+    guards = [main_guard]
+    guards << "#{main_guard} && !inputs.probe_pr && github.event.schedule != '17 4 * * *'" if name == "update_behind"
+    errors << "#{path}: factory-write requires main" unless guards.any? { |g| [g, "${{ #{g} }}"].include?(job["if"]) }
+    token_steps, other_steps = steps.partition { |step| token_step?(step, name) }
+    errors << "#{path}: expected exactly one vetted App token step" unless token_steps.size == 1
+    errors << "#{path}: unexpected factory-write secret reference" if secret_reference?(job.merge("steps" => other_steps))
+    other_steps.each do |step|
+      next unless step.is_a?(Hash)
 
-        if token_step?(step)
-          next
-        elsif step.key?("uses")
-          checkout = name == "update_behind" && step["uses"].to_s.match?(/\Aactions\/checkout@[0-9a-f]{40}\z/) &&
-            step["with"] == { "ref" => "${{ github.sha }}", "persist-credentials" => false }
-          errors << "#{path}: untrusted factory-write action or checkout" unless checkout
-        elsif step["run"].to_s.match?(%r{refs/pull/|github\.(?:head_ref|event\.(?:pull_request\.head|workflow_run\.head_sha))|\bgh\s+pr\s+checkout\b|\bgit\b[^\n;&|]*\s(?:fetch|clone|checkout|switch|pull)\b}i)
-          errors << "#{path}: fetching or executing PR code is forbidden"
-        end
+      if step.key?("uses")
+        checkout = name == "update_behind" && step["uses"].to_s.match?(/\Aactions\/checkout@[0-9a-f]{40}\z/) &&
+          step["with"] == { "ref" => "${{ github.sha }}", "persist-credentials" => false }
+        errors << "#{path}: untrusted factory-write action or checkout" unless checkout
+      elsif UNTRUSTED_SOURCE.match?(step["run"].to_s)
+        errors << "#{path}: fetching or executing PR code is forbidden"
       end
-      errors
     end
+    errors
   end
 
   def self.target_event?(workflow)
@@ -143,9 +153,6 @@ module FactoryWorkflowInvariants
         errors << "#{path}: expected verified factory-write environment" unless
           environment == "factory-write" && trusted_environments.include?(environment)
         errors.concat(write_job_errors(path, name, workflow, job, steps))
-        # Exempt only the exact private-key input, not the rest of the mint step.
-        scrubbed_steps = steps.map { |step| token_step?(step) ? step.merge("with" => step["with"].reject { |k, _| k == "private-key" }) : step }
-        errors << "#{path}: unexpected factory-write secret reference" if secret_reference?(job.merge("steps" => scrubbed_steps))
       else
         errors << "#{path}: factory-write job is not allowlisted" if environment.to_s.casecmp?("factory-write")
         if secret_reference?(job) { |secret| secret.nil? || secret.casecmp?("FACTORY_APP_PRIVATE_KEY") }
