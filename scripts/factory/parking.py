@@ -40,7 +40,7 @@ def decision_matches(repo, number, comments, plan_id):
 
 def resume(repo, issue, allowed):
     labels = {label["name"] for label in issue["labels"]}
-    if ("pull_request" in issue or issue["user"]["login"] not in allowed or
+    if ("pull_request" in issue or issue["user"]["login"].casefold() not in allowed or
             PARKED not in labels or "factory:halt" in labels):
         return
     number = issue["number"]
@@ -72,6 +72,7 @@ def resume(repo, issue, allowed):
 
 def sweep(repo, allowed):
     issues = api(f"repos/{repo}/issues?state=open&labels=factory%3Aparked&per_page=100", paginate=True)
+    allowed = {login.casefold() for login in allowed}
     failed = False
     for issue in issues:
         try:

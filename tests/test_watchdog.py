@@ -236,7 +236,7 @@ class WatchdogTests(unittest.TestCase):
             (completed | {"repository_url": "https://api.github.com/repos/org/elsewhere"}, issue, False),
         ):
             with self.subTest(dependency=dependency, live=live), \
-                 patch.dict(os.environ, {"GH_REPO": repo, "FACTORY_ALLOWED_AUTHORS": '["owner"]',
+                 patch.dict(os.environ, {"GH_REPO": repo, "FACTORY_ALLOWED_AUTHORS": '["Owner"]',
                                          "FACTORY_CHECK_PARKED": "true"}), \
                  patch.object(parking, "api", side_effect=[[issue], [notice], [event], dependency, live]) as api, \
                  patch.object(parking, "run") as run, patch.object(parking, "metric"):
