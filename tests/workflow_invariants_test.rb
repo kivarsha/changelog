@@ -153,9 +153,11 @@ class WorkflowInvariantsTest < Minitest::Test
     refute_empty write_check(text, "factory-auto-merge", ["factory"])
     refute_empty write_check(text.sub("==", "!="))
     refute_empty write_check(text.sub("workflow_dispatch:", "pull_request:"))
-    run = text.sub("workflow_dispatch:", "workflow_run:\n    workflows: [CI]\n    types: [completed]")
+    run = text.sub("workflow_dispatch:", "workflow_run:\n    workflows: [CI, CI iOS]\n    types: [completed]")
     assert_empty write_check(run)
-    refute_empty write_check(run.sub("[CI]", "[Other]"))
+    refute_empty write_check(run.sub("[CI, CI iOS]", "[CI]"))
+    refute_empty write_check(run.sub("[CI, CI iOS]", "[CI, CI iOS, Other]"))
+    refute_empty write_check(run.sub("[completed]", "[requested]"))
     refute_empty write_check(run.sub("enable:", "update_behind:"), "factory-watchdog")
   end
 

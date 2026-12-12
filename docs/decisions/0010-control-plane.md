@@ -20,7 +20,8 @@ decision is needed, and scheduled reconciliation. These workflows run from
 or consume run artifacts. If `workflow_run.pull_requests` is empty, resolve
 open PRs by the run's head SHA and verify each live head. CI rejects any
 workflow that declares `pull_request_target`; GitHub's default public-repo
-policy blocks that event at startup.
+policy blocks that event at startup. The merger reconciles on completion
+of either `CI` or `CI iOS`.
 
 The merger's `enable` job uses a short-lived installation token from
 `factory-write` for readiness and native auto-merge. The App has no bypass.

@@ -26,19 +26,26 @@ class AutoMergeWorkflowTests(unittest.TestCase):
     def setUpClass(cls):
         source = subprocess.run(
             ["ruby", "-ryaml", "-rjson", "-e",
-             'puts JSON.generate(YAML.safe_load(File.read(ARGV[0]))["jobs"]["enable"])',
+             'puts JSON.generate(YAML.safe_load(File.read(ARGV[0])))',
              str(WORKFLOW)], check=True, stdout=subprocess.PIPE, text=True,
         )
-        cls.job = json.loads(source.stdout)
+        workflow = json.loads(source.stdout)
+        cls.workflow_run = workflow.get("on", workflow.get("true"))["workflow_run"]
+        cls.job = workflow["jobs"]["enable"]
         cls.steps = {step["name"]: step for step in cls.job["steps"]}
         cls.script = cls.steps["Reconcile native auto-merge"]["run"]
 
     def execute(
-        self, pull, *, run_sha=SHA, conclusion="success", event_name="workflow_run",
+        self, pull, *, run_sha=SHA, conclusion="success", event_name="workflow_run", run_workflow="CI",
         event_pull_requests=None, associated_prs=None, failed_merge_state=None, using_app=True,
         verified=False, timeline=WORK, inline=(), checks=CHECKS, runs=RUNS, after_checks=None,
         after_ready=None, required=("ci-core", "ci-ios"), after_disarm=None, sweep=(7,), ready_timeline=None,
     ):
+        if event_name == "workflow_run" and (
+            run_workflow not in self.workflow_run["workflows"] or "completed" not in self.workflow_run["types"]
+        ):
+            return 0, []
+
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "pull.json").write_text(json.dumps(pull))
@@ -59,6 +66,7 @@ class AutoMergeWorkflowTests(unittest.TestCase):
             event = {}
             if event_name == "workflow_run":
                 event["workflow_run"] = {
+                    "name": run_workflow,
                     "pull_requests": event_pull_requests if event_pull_requests is not None else [{"number": 7}],
                     "head_sha": run_sha,
                     "conclusion": conclusion,
@@ -130,6 +138,17 @@ class AutoMergeWorkflowTests(unittest.TestCase):
         status, calls = self.execute(self.eligible_pull(), event_pull_requests=[])
         self.assertEqual(status, 0)
         self.assertEqual(calls, [ARM])
+
+    def test_ios_completion_readies_and_arms_draft_after_ci(self):
+        pull = self.eligible_pull(draft=True, assignees=[{"id": 198982749}])
+        pending_checks = [CHECKS[0], CHECKS[1] | {"state": "IN_PROGRESS"}]
+        pending_runs = [RUNS[0], RUNS[1] | {"status": "in_progress", "conclusion": None}]
+        self.assertEqual(self.execute(pull, checks=pending_checks, runs=pending_runs), (0, []))
+
+        for event_pull_requests in ([{"number": 7}], []):
+            with self.subTest(event_pull_requests=event_pull_requests):
+                self.assertEqual(self.execute(pull, run_workflow="CI iOS", event_pull_requests=event_pull_requests),
+                                 (0, [READY, ARM]))
 
     def test_schedule_sweeps_open_pull_requests(self):
         for event in ("schedule", "workflow_dispatch"):
