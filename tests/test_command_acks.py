@@ -1,0 +1,98 @@
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+from tests.test_planner import example
+
+
+ROOT = Path(__file__).resolve().parents[1]
+WORKFLOW = ROOT / ".github/workflows/factory-command-acks.yml"
+
+
+class CommandAcknowledgmentTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        source = subprocess.run(
+            ["ruby", "-ryaml", "-rjson", "-e",
+             'puts JSON.generate(YAML.safe_load_file(ARGV[0])["jobs"]["acknowledge"])', str(WORKFLOW)],
+            check=True, stdout=subprocess.PIPE, text=True,
+        )
+        cls.job = json.loads(source.stdout)
+        cls.script = cls.job["steps"][0]["run"]
+
+    def run_ack(self, body="/decide A", *, edited=False, enabled=False, existing=False, outsider=False,
+                conflicting=False):
+        plan = example() | {"decision_needed": True, "options": ["One", "Two"]}
+        timestamp = "2026-01-03T00:00:00Z"
+        comment = {"id": 90, "user": {"login": "other" if outsider else "kivarsha"},
+                   "issue_url": "https://api.github.com/repos/kivarsha/changelog/issues/5",
+                   "body": body, "created_at": timestamp,
+                   "updated_at": "2026-01-04T00:00:00Z" if edited else timestamp}
+        comments = [
+            {"id": 42, "user": {"id": 41898282}, "body": "Factory plan (v1)\n```json\n"
+             + json.dumps(plan) + "\n```", "created_at": "2026-01-01", "updated_at": "2026-01-01"},
+            {"user": {"id": 41898282}, "body": "<!-- factory-decision:v2:42 -->",
+             "created_at": "2026-01-02", "updated_at": "2026-01-02"},
+            comment,
+        ]
+        if conflicting:
+            comments.append(comment | {"id": 91, "body": "/decide B"})
+        if existing:
+            comments.append({"user": {"id": 41898282}, "body": "<!-- factory-command-ack:v1:90 -->"})
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "comment").write_text(json.dumps(comment))
+            (root / "pages").write_text(json.dumps([comments]))
+            (root / "issue").write_text(json.dumps({"state": "open", "labels": [{"name": "needs:decision"}]}))
+            mock = root / "gh"
+            mock.write_text(
+                "#!/bin/bash\n"
+                "printf '%s\\n' \"$*\" >> \"$FIXTURE/log\"\n"
+                "case \"$*\" in\n"
+                "  *--method*) echo '{}' ;;\n"
+                "  *--paginate*) cat \"$FIXTURE/pages\" ;;\n"
+                "  *issues/comments/90*) cat \"$FIXTURE/comment\" ;;\n"
+                "  *) cat \"$FIXTURE/issue\" ;;\n"
+                "esac\n"
+            )
+            mock.chmod(0o755)
+            env = os.environ | {"PATH": f"{root}:{os.environ['PATH']}", "FIXTURE": str(root),
+                                "GH_REPO": "kivarsha/changelog", "ISSUE_NUMBER": "5", "COMMENT_ID": "90",
+                                "ASSIGN_ENABLED": "true" if enabled else ""}
+            result = subprocess.run(["bash", "-c", self.script], env=env, capture_output=True, text=True)
+            return result.returncode, (root / "log").read_text()
+
+    def test_is_issues_only(self):
+        self.assertEqual(self.job["permissions"], {"issues": "write"})
+        self.assertEqual(len(self.job["steps"]), 1)
+        self.assertNotIn("uses", self.job["steps"][0])
+
+    def test_accepts_valid_decision_and_reject(self):
+        status, log = self.run_ack()
+        self.assertEqual(status, 0)
+        self.assertLess(log.index("content=eyes"), log.index("content=+1"))
+        self.assertIn("Got it: A. Waiting for the assignment switch", log)
+        self.assertIn("factory-command-ack:v1:90", log)
+        status, log = self.run_ack("/reject")
+        self.assertEqual(status, 0)
+        self.assertIn("Future assignment is stopped", log)
+
+    def test_invalid_and_edited_commands_are_not_accepted(self):
+        for kwargs in ({"body": "/decide C"}, {"edited": True}, {"conflicting": True}):
+            status, log = self.run_ack(**kwargs)
+            self.assertEqual(status, 0)
+            self.assertIn("content=confused", log)
+            self.assertNotIn("content=+1", log)
+        status, log = self.run_ack(outsider=True)
+        self.assertNotEqual(status, 0)
+        self.assertNotIn("--method POST", log)
+
+    def test_existing_ack_does_not_duplicate_reply(self):
+        status, log = self.run_ack(existing=True)
+        self.assertEqual(status, 0)
+        self.assertIn("content=eyes", log)
+        self.assertNotIn("content=+1", log)
+        self.assertNotIn("body=", log)
