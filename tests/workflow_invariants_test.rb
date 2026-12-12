@@ -340,6 +340,8 @@ class WorkflowInvariantsTest < Minitest::Test
     assert FactoryWorkflowInvariants.control_plane?(["tests/test_command_acks.py"])
     assert FactoryWorkflowInvariants.control_plane?(["tests/test_watchdog.py"])
     assert FactoryWorkflowInvariants.control_plane?(["tests/test_watchdog_nudge.py"])
+    assert FactoryWorkflowInvariants.control_plane?(["tests/test_metrics.py"])
+    assert FactoryWorkflowInvariants.control_plane?(["tests/test_retro.py"])
     assert FactoryWorkflowInvariants.control_plane?(["scripts/check.sh"])
     assert FactoryWorkflowInvariants.control_plane?(["tests/test_agent_checks.py"])
   end
