@@ -12,9 +12,11 @@ echo "Expected: all external fork contributors require workflow approval."
 gh api "$api/actions/permissions/fork-pr-contributor-approval"
 echo "Expected: zero repository-level secrets."
 gh api "$api/actions/secrets" --jq '{total_count}'
-echo "Expected: factory environment restricted to main; confirm enforcement on the current plan."
-gh api "$api/environments/factory" --jq '{name, deployment_branch_policy}'
-gh api --paginate "$api/environments/factory/deployment-branch-policies" --jq '{branch_policies}'
+echo "Expected: factory and factory-assign restricted to main; confirm enforcement on the current plan."
+for environment in factory factory-assign; do
+  gh api "$api/environments/$environment" --jq '{name, deployment_branch_policy}'
+  gh api --paginate "$api/environments/$environment/deployment-branch-policies" --jq '{branch_policies}'
+done
 echo "Expected: Copilot workflow approval disabled; agent PR jobs have no secrets and firewall remains on."
 gh api "$api/copilot/cloud-agent/configuration" \
   --jq '{require_actions_workflow_approval, is_firewall_enabled}'

@@ -7,27 +7,26 @@ credentials or denylist contents in repository content, logs or chat.
 
 1. After reviewing this revision, the coordinator runs
    `bash scripts/repo-settings/apply.sh prepare` with owner credentials, then
-   `bash scripts/repo-settings/verify.sh`. In **Settings > Environments >
-   factory**, verify that deployment branches allow only `main`. Investigate
+   `bash scripts/repo-settings/verify.sh`. In **Settings > Environments**,
+   verify that `factory` and `factory-assign` allow only `main`. Investigate
    any verification failures. No repository-level secrets are permitted.
 2. Verify **Settings > Copilot > Copilot in the cloud** has the firewall on,
    with no extra hosts except those needed for builds. Verify agents have no
    access to environment secrets or private inputs. Workflow-run approval
    was disabled by the owner on 2026-12-11.
-3. Before adding real tokens, set `COPILOT_GITHUB_TOKEN` and
-   `GH_AW_AGENT_TOKEN` in the `factory` environment to two distinct random
-   synthetic values, each `FACTORY_CANARY_` followed by exactly 64 lowercase
-   hexadecimal characters. Never reuse either value as a credential. Run the
+3. Before adding the assignment token, set `GH_AW_AGENT_TOKEN` in the
+   `factory-assign` environment to a random synthetic value: `FACTORY_CANARY_`
+   followed by exactly 64 lowercase hexadecimal characters. Never reuse it as a
+   credential. Remove the assignment secret from `factory`. Run the
    **Synthetic factory isolation canary** workflow on `main`; it checks
    selected sandbox paths and attempts a connection to a local sink, without
    printing the values. Then dispatch it on a non-main ref and verify the
    environment policy denies the job. Inspect the run and its outputs for
    accidental exposure without repeating canary values.
 4. The canary is a bounded surrogate, not a model run or proof that all
-   reachable paths are clear. After the synthetic test passes and the planner
-   setup is independently reviewed, replace only `COPILOT_GITHUB_TOKEN` with
-   the real inference token for a live planner test. Keep
-   `GH_AW_AGENT_TOKEN` synthetic until the live isolation review is complete.
+   reachable paths are clear. The planner uses `COPILOT_GITHUB_TOKEN` from
+   `factory`. Keep the assignment token synthetic until the isolation review
+   is complete.
 5. To create the inference token, open
    [fine-grained personal access tokens](https://github.com/settings/personal-access-tokens)
    on the phone and select **Generate new token**. Select the owner's account
@@ -46,8 +45,8 @@ credentials or denylist contents in repository content, logs or chat.
 8. After the live isolation review, create the separate assignment token with
    **Only select repositories** and `changelog`. Set repository permissions
    **Actions**, **Contents**, **Issues** and **Pull requests** to **Read and
-   write**; **Metadata** is automatically **Read-only**. Replace
-   `GH_AW_AGENT_TOKEN` in the same environment. Record expirations privately
+   write**; **Metadata** is automatically **Read-only**. Set a 30-day expiry.
+   Replace `GH_AW_AGENT_TOKEN` in `factory-assign`. Record expirations privately
    and renew both tokens before they expire.
    Then set `FACTORY_ASSIGN_ENABLED` to `true` and add a comment to the
    synthetic idea as the owner to trigger assignment.

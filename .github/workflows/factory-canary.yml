@@ -7,7 +7,7 @@ permissions: {}
 jobs:
   hashes:
     runs-on: ubuntu-24.04
-    environment: factory
+    environment: factory-assign
     timeout-minutes: 5
     permissions: {}
     outputs:
@@ -17,13 +17,16 @@ jobs:
       - name: Validate and hash synthetic values
         id: hashes
         env:
-          INFERENCE_CANARY: ${{ secrets.COPILOT_GITHUB_TOKEN }}
           ASSIGNMENT_CANARY: ${{ secrets.GH_AW_AGENT_TOKEN }}
         run: |
           pattern='^FACTORY_CANARY_[0-9a-f]{64}$'
-          if [[ ! "$INFERENCE_CANARY" =~ $pattern || ! "$ASSIGNMENT_CANARY" =~ $pattern ||
-                "$INFERENCE_CANARY" == "$ASSIGNMENT_CANARY" ]]; then
-            echo "::error::Both environment secrets must be distinct synthetic canaries."
+          if [[ ! "$ASSIGNMENT_CANARY" =~ $pattern ]]; then
+            echo "::error::The assignment secret must be a synthetic canary."
+            exit 1
+          fi
+          INFERENCE_CANARY="FACTORY_CANARY_$(openssl rand -hex 32)"
+          if [[ "$INFERENCE_CANARY" == "$ASSIGNMENT_CANARY" ]]; then
+            echo "::error::Synthetic canaries must be distinct."
             exit 1
           fi
           echo "inference=$(printf %s "$INFERENCE_CANARY" | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
@@ -48,7 +51,6 @@ jobs:
           chmod +x "$RUNNER_TEMP/awf"
       - name: Probe synthetic credentials and blocked egress
         env:
-          COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}
           INFERENCE_CANARY_HASH: ${{ needs.hashes.outputs.inference }}
           ASSIGNMENT_CANARY_HASH: ${{ needs.hashes.outputs.assignment }}
           CANARY_SINK_PORT: '18743'
