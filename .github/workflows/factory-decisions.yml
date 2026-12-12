@@ -3,7 +3,10 @@ on:
   issue_comment: # zizmor: ignore[dangerous-triggers] owner-only; main checkout
     types: [created, edited, deleted]
   schedule:
-    - cron: '41 * * * *'
+    - cron: '*/5 * * * *'
+  workflow_run:
+    workflows: [Factory Planner]
+    types: [completed]
   workflow_dispatch:
 
 permissions: {}
@@ -16,11 +19,15 @@ jobs:
   remind:
     if: >-
       github.ref == 'refs/heads/main' &&
+      (github.event_name != 'workflow_run' ||
+       (github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.event == 'issues')) &&
       (github.event_name != 'issue_comment' ||
        (github.event.comment.user.login == 'kivarsha' && !github.event.issue.pull_request))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
+      actions: write
       contents: read
       issues: write
     steps:
@@ -28,9 +35,10 @@ jobs:
         with:
           ref: main
           persist-credentials: false
-      - name: Sync decision labels and remind once after 48 hours
+      - name: Reconcile decision inbox
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           FACTORY_ALLOWED_AUTHORS: ${{ vars.FACTORY_ALLOWED_AUTHORS || '["kivarsha"]' }}
-        run: python3 -m scripts.factory.decisions remind
+          FACTORY_ASSIGN_ENABLED: ${{ vars.FACTORY_ASSIGN_ENABLED }}
+        run: python3 -m scripts.factory.decisions reconcile

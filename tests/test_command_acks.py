@@ -24,7 +24,7 @@ class CommandAcknowledgmentTests(unittest.TestCase):
         cls.script = cls.job["steps"][0]["run"]
 
     def run_ack(self, body="/decide A", *, edited=False, enabled=False, existing=False, outsider=False,
-                conflicting=False, label="needs:decision"):
+                conflicting=False, inbox=False, linked=False, label="needs:decision"):
         plan = example() | {"decision_needed": True, "options": ["One", "Two"]}
         timestamp = "2026-01-03T00:00:00Z"
         comment = {"id": 90, "user": {"login": "other" if outsider else "kivarsha"},
@@ -42,11 +42,16 @@ class CommandAcknowledgmentTests(unittest.TestCase):
             comments.append(comment | {"id": 91, "body": "/decide B"})
         if existing:
             comments.append({"user": {"id": 41898282}, "body": "<!-- factory-command-ack:v1:90 -->"})
+        if linked:
+            comments.append({"user": {"id": 41898282}, "body": "<!-- factory-inbox:v1:42:50:51 -->"})
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "comment").write_text(json.dumps(comment))
             (root / "pages").write_text(json.dumps([comments]))
-            (root / "issue").write_text(json.dumps({"state": "open", "labels": [{"name": label}]}))
+            issue = {"state": "open", "labels": [{"name": label}]}
+            if inbox:
+                issue.update(user={"id": 41898282}, body="<!-- factory-decisions-inbox:v1 -->")
+            (root / "issue").write_text(json.dumps(issue))
             mock = root / "gh"
             mock.write_text(
                 "#!/bin/bash\n"
@@ -79,12 +84,9 @@ class CommandAcknowledgmentTests(unittest.TestCase):
         status, log = self.run_ack("/reject")
         self.assertEqual(status, 0)
         self.assertIn("Future assignment is stopped", log)
-        status, log = self.run_ack(label="decision:made")
-        self.assertEqual(status, 0)
-        self.assertIn("content=+1", log)
 
     def test_invalid_and_edited_commands_are_not_accepted(self):
-        for kwargs in ({"body": "/decide C"}, {"edited": True}, {"conflicting": True}):
+        for kwargs in ({"body": "/decide C"}, {"edited": True}, {"conflicting": True}, {"label": "unrelated"}):
             status, log = self.run_ack(**kwargs)
             self.assertEqual(status, 0)
             self.assertIn("content=confused", log)
@@ -99,3 +101,15 @@ class CommandAcknowledgmentTests(unittest.TestCase):
         self.assertIn("content=eyes", log)
         self.assertNotIn("content=+1", log)
         self.assertNotIn("body=", log)
+
+    def test_inbox_reconciler_owns_inbox_and_linked_source_replies(self):
+        for kwargs in ({"body": "/approve kivarsha/changelog#5", "inbox": True}, {"linked": True}):
+            status, log = self.run_ack(**kwargs)
+            self.assertEqual(status, 0)
+            self.assertIn("content=eyes", log)
+            self.assertNotIn("body=", log)
+
+    def test_legacy_ack_survives_label_reconciliation(self):
+        status, log = self.run_ack(label="decision:made")
+        self.assertEqual(status, 0)
+        self.assertIn("content=+1", log)

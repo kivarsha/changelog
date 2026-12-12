@@ -67,6 +67,26 @@ Fine-grained token requirements are documented for
 [assignment](https://github.github.com/gh-aw/reference/copilot-cloud-agent/#authentication)
 and [inference](https://github.github.com/gh-aw/reference/auth/#copilot_github_token).
 
+## Answer a decision
+
+Open the pinned **Decisions** issue and react on the comment for your idea.
+👍 accepts the recommendation, 🚀 picks A, 🎉 picks B, ❤️ picks C, 👎 puts
+the idea on hold, and 😕 pauses it for a question. 👀 means the factory saw
+a command. It never approves work.
+
+The source issue links to your brief. Expect one inbox mention for a
+30-minute batch, or an earlier mention if a decision is urgent. The factory
+checks reactions every five minutes, though GitHub may delay a run. Your
+latest reaction counts. If two answers tie, remove the one you don’t want.
+
+To answer by comment, use `/decide #34 A` or `/approve #34` in the inbox.
+Substitute your source issue number. The full `kivarsha/changelog#34` reference also works.
+On the source issue, use `/decide A`, `/decide B`, `/decide C` or `/approve`.
+After you decide, the brief shows your choice and the date. If Copilot has
+already started, putting the issue on hold won’t stop that session.
+If you remove an answer and the question reopens, leave a fresh reaction
+or command on the current brief. Check the source link for the full plan.
+
 ## Weekly factory digest
 
 Set the repository Actions variable `FACTORY_CONTROLS_ISSUE` to the number

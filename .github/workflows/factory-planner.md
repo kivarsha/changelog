@@ -51,7 +51,7 @@ jobs:
     permissions:
       issues: read
     steps:
-      - name: Refuse to reuse a plan or decision brief
+      - name: Refuse to reuse a plan, decision brief or inbox link
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -60,7 +60,8 @@ jobs:
           gh api --paginate --slurp "repos/$GH_REPO/issues/$ISSUE_NUMBER/comments?per_page=100" |
             jq -e '[.[][] | select(.user.id == 41898282 and
               ((.body | contains("Factory plan (v1)")) or
-               (.body | contains("<!-- factory-decision:v"))))] | length == 0' >/dev/null
+               (.body | contains("<!-- factory-decision:v")) or
+               (.body | contains("<!-- factory-inbox:v1:"))))] | length == 0' >/dev/null
       - id: result
         run: echo "output=ok" >> "$GITHUB_OUTPUT"
   activation:
@@ -101,26 +102,15 @@ jobs:
               '.user.id == 41898282 and .issue_url == $url and .created_at == .updated_at and
                (.body | contains("Factory plan (v1)"))' >/dev/null
           gh api --method DELETE "repos/$GH_REPO/issues/comments/$COMMENT_ID"
-      - name: Route decision to owner
+      - name: Queue decision for inbox publication
         if: steps.plan.outputs.decision_needed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}
-          COMMENT_ID: ${{ needs.safe_outputs.outputs.comment_id }}
         run: |
-          [[ "$COMMENT_ID" =~ ^[1-9][0-9]*$ ]]
-          count="$(gh api --paginate --slurp "repos/$GH_REPO/issues/$ISSUE_NUMBER/comments?per_page=100" |
-            jq --arg marker "<!-- factory-decision:v2:$COMMENT_ID -->" \
-              '[.[][] | select(.user.id == 41898282 and (.body | contains($marker)))] | length')"
-          if [ "$count" = 0 ]; then
-            gh issue comment "$ISSUE_NUMBER" --body-file "$RUNNER_TEMP/decision-brief.txt"
-          elif [ "$count" != 1 ]; then
-            echo "::error::Multiple decision briefs exist."
-            exit 1
-          fi
           gh label create needs:decision --color c26b00 --force
-          gh issue edit "$ISSUE_NUMBER" --add-label needs:decision --add-assignee kivarsha
+          gh issue edit "$ISSUE_NUMBER" --add-label needs:decision
       - name: Record input revision and publish readiness
         env:
           GH_TOKEN: ${{ github.token }}
@@ -147,8 +137,9 @@ exactly these fields: `architecture`, `design`, `security`, `test`,
 `risk` (low, medium or high), `decision_needed` (boolean), `question` (string), `options` (array)
 and `recommendation` (string). Lens fields summarize checklist items.
 Routine task: empty `question`, `options` array and `recommendation`.
-Decision: one question, at most three options, one recommendation, at most 43
-words combined. Owner reads these: plain words, question first. Each on one
+Decision: one question and up to three options, ordered A, B, C.
+Set `recommendation` to the chosen option's single uppercase letter.
+Use at most 43 words combined. Owner reads these: plain words, question first. Each on one
 line, no mentions. High-risk plan or any checked sensitive-area checkbox
 requires decision.
 Include in the test checklist: stop after two red CI rounds; the weekly

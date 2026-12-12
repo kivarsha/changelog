@@ -4,6 +4,7 @@
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -11,15 +12,20 @@ from scripts.factory.planner import InvalidPlan, form_requires_decision, parse_c
 
 
 def decision_brief(plan, comment_id):
-    if not plan.decision_needed:
+    """Reconstruct a legacy source brief for read-only verification."""
+    if not plan.decision_needed or type(comment_id) is not int or comment_id <= 0:
         raise InvalidPlan("invalid plan")
-    if not isinstance(comment_id, int) or comment_id <= 0:
-        raise InvalidPlan("invalid plan")
-    options = "\n".join(f"{letter}. {text}" for letter, text in zip("ABC", plan.options))
+    options = "\n".join(
+        f"{emoji} {letter}. {text}"
+        for emoji, letter, text in zip(
+            ("🚀", "🎉", "❤️"), "ABC",
+            (re.sub(r"^[ABC][.:)]\s+", "", option) for option in plan.options),
+        )
+    )
     return (
-        f"{plan.question} @kivarsha\n\n{options}\n\n"
-        f"Recommendation: {plan.recommendation}\n\n"
-        "Reply `/decide A`, `/decide B`, `/decide C` or `/approve`.\n\n"
+        f"{plan.question}\n\n{options}\n👎 Hold\n😕 Question\n\n"
+        f"👍 Recommendation: {plan.recommendation} @kivarsha\n\n"
+        "React to answer. Comment if you need more.\n\n"
         f"<!-- factory-decision:v2:{comment_id} -->\n"
     )
 
@@ -60,9 +66,8 @@ def main():
         raise InvalidPlan("sensitive idea requires a decision")
     input_hash = hashlib.sha256(original_body.encode("utf-8")).hexdigest()
     title_hash = hashlib.sha256(original_title.encode("utf-8")).hexdigest()
-    if plan.decision_needed:
-        with open(os.path.join(os.environ["RUNNER_TEMP"], "decision-brief.txt"), "w", encoding="utf-8") as brief:
-            brief.write(decision_brief(plan, comment_id))
+    if plan.decision_needed and plan.recommendation not in tuple("ABC"[:len(plan.options)]):
+        raise InvalidPlan("new decision needs a recommended option letter")
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
         output.write(f"decision_needed={'true' if plan.decision_needed else 'false'}\n")
         output.write(f"input_hash={input_hash}\n")
