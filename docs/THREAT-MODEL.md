@@ -114,7 +114,9 @@ automation credential has larger blast radius and must be revocable.
 - Control-plane changes use the same approved plan and required checks as
   other changes, plus a cross-family Blocker review, at most two rounds and
   an owner escalation thereafter. Notify the owner after guardrail changes
-  and in the weekly digest. The `factory:halt` label is the kill switch.
+  and in the weekly digest. Only the owner clears `factory:halt`. Only the
+  owner or the trusted guard on a verified privacy hit may set this kill switch.
+  Resuming deferred work never clears it.
   Firestore rules require emulator tests; signing changes require a build check.
 - Workflow syntax checks must run from trusted base code against the complete
   head tree, not execute PR code. A caller may mark an environment trusted
