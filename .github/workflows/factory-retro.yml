@@ -1,5 +1,10 @@
 name: Factory metrics and weekly retro
 on:
+  # Completion is a signal. Do not trust the triggering checkout or artifacts.
+  workflow_run: # zizmor: ignore[dangerous-triggers]
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
   schedule:
     - cron: '37 3 * * 2-6,0'
     - cron: '37 3 * * 1'
@@ -11,13 +16,17 @@ on:
         default: false
 
 permissions: {}
-concurrency:
-  group: factory-metrics-and-retro
-  cancel-in-progress: false
 
 jobs:
   metrics:
-    if: github.ref == 'refs/heads/main'
+    if: >-
+      github.ref == 'refs/heads/main' && (github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository))
+    concurrency:
+      group: factory-metrics-and-retro
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -29,13 +38,14 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: ${{ github.sha }}
+          ref: main
           persist-credentials: false
-      - name: Record yesterday and publish the Monday retro
+      - name: Record metrics and reconcile the weekly retro
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           FACTORY_CONTROLS_ISSUE: ${{ vars.FACTORY_CONTROLS_ISSUE }}
           ASSIGNMENT_EXPIRY: ${{ vars.FACTORY_ASSIGNMENT_TOKEN_EXPIRES_ON || '2027-01-11' }}
-          WEEKLY_RETRO: ${{ github.event.schedule == '37 3 * * 1' || inputs.retro == true }}
+          WEEKLY_RETRO: ${{ github.event_name == 'workflow_run' || github.event.schedule == '37 3 * * 1' || inputs.retro == true }}
+          CI_COMPLETED_AT: ${{ github.event.workflow_run.updated_at }}
         run: python3 -m scripts.factory.retro

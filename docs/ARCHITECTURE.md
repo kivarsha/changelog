@@ -218,18 +218,23 @@ jobs. Split observed PR and planner job durations by Linux/macOS (minutes,
 not billing). macOS queue wait: median minutes from job creation to start.
 Missing observations stay unknown.
 
-Monday retro reads previous week's ledger. Repeated
-failures or queue delays can produce `factory:improve` issues with a baseline,
-target and measurement window. At most three in seven days and three open;
-unknown quota stops publication. The owner submits selected ideas through
-the normal planner and assignment checks. Speed-only proposals need no
-extra brief. A proposal to lower rigor requires an owner decision; the
-current templates never propose weakening a check. No model, assignment
-credential, PR checkout or run artifact is used. The digest contains owner
-steps only; `factory:halt` on the controls issue pauses collection and filing.
-Weekly doc checklist checks agent style and docs against merged code and
-workflows. Review README status against merged work and open issues. Batch
-README status updates in one PR using `humanizer`.
+First same-repo push `CI` completion on `main` at or after Monday 03:37 UTC
+can run retro. Monday cron backs it up. Both share one concurrency group.
+Retro checks the bot-authored digest marker for the previous ISO week-year
+before doing weekly work. Collect missing ledger days after missed cron.
+
+Repeated failures or queue delays can produce `factory:improve` issues with
+a baseline, target and measurement window. At most three in seven days and
+three open. Unknown quota stops publication. Owner submits selected ideas
+through normal planner and assignment checks. Only proposals that lower
+rigor need a Decisions inbox brief. Current templates preserve every check.
+No model, assignment credential, PR checkout or run artifact. `factory:halt`
+on controls pauses collection and filing.
+
+Digest links verified PR stalls after two red CI rounds. No routine owner
+mention. Compare agent docs and README status with merged work and open
+issues. Batch README status changes in one PR; use `humanizer`. This step
+remains manual: retro has no approved PR publishing credential.
 Hidden numeric data on the digest records the queue collector's rechecks
 per merge, p95 green-to-merge minutes and sample counts for the whole week.
 
