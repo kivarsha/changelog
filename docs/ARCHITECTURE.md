@@ -83,6 +83,8 @@ mention owner; routine work silent. Escalation paths partially implemented.
 Synthetic brief posted; phone-push delivery awaits owner confirmation.
 Reminder exists in candidate workflow; owner-reply processing, weekly digest,
 other escalation triggers not yet verified.
+`decision:made` records an answer. Assignment re-reads the issue, comments
+and edit state before assigning; neither that label nor unparking grants approval.
 Conflicting valid owner replies block assignment; remove superseded reply
 before retry. Single reminder also explains conflict resolution; no second
 notification if conflict appears later. If plan verification fails, workflow
