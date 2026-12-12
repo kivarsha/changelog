@@ -49,7 +49,8 @@ credentials or denylist contents in repository content, logs or chat.
    Replace `GH_AW_AGENT_TOKEN` in `factory-assign`. Record expirations privately
    and renew both tokens before they expire.
    Then set `FACTORY_ASSIGN_ENABLED` to `true` and add a comment to the
-   synthetic idea as the owner to trigger assignment.
+   synthetic idea as the owner to trigger assignment. This switch also
+   enables the watchdog's bounded repair mentions using the same owner PAT.
 9. Verify **Enable automations** is available for Agent Merge and test that
    it can repair failed CI on a same-repository PR. Agent Merge does not
    merge PRs. Verify commit authors and trailers on a synthetic test before
@@ -78,7 +79,7 @@ the old key in the App settings. If a key may have leaked, disable automation
 and revoke that key immediately.
 
 Use a fresh dispatch on `main` to check a repair. The watchdog looks for
-fallback warnings in runs created in the past hour. An older run that you
+merger fallbacks and skipped branch updates in runs created in the past hour. An older run that you
 re-run keeps its original creation time; check its warning step directly.
 
 After the controller is deployed on `main`, let it merge a fresh eligible
