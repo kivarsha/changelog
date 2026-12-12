@@ -224,6 +224,7 @@ are `null`, never zero.
 | `phase_h` | Plan comment; Copilot `assigned`; PR opened; required checks green on merge candidate; merged; successful `build` job on merge SHA or descendant. |
 | `red_rounds` | PR head SHAs with failed `ci-core` or `ci-ios`. |
 | `actions_min` | Job durations on PR SHAs plus planner, split Linux/macOS. Proxy, not billing. |
+| `macos_queue_wait_min` | Median `started_at` minus `created_at` for completed macOS jobs in the window; missing timestamps are unknown. |
 | `aic` | `gh aw logs --json` per run; estimate. Cloud agent AIC has no per-repo API; owner checks billing monthly. |
 | `per_tier` | Runs, AIC, red rounds, Blocker reviews, reverts per tier. |
 | `flaky` | Same SHA, test ID and toolchain: fail then pass. |

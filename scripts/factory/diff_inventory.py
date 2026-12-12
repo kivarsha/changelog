@@ -28,8 +28,10 @@ _CONTROL = (
     "scripts/factory/*",
     "scripts/install-ci-tools.sh",
     "scripts/repo-settings/*",
+    "tests/test_assignment_isolation.py",
     "tests/test_diff_inventory.py",
     "tests/test_canary_probe.py",
+    "tests/test_ci_concurrency.py",
     "tests/test_auto_merge_workflow.py",
     "tests/test_decisions.py",
     "tests/test_factory_assignment.py",
@@ -38,6 +40,7 @@ _CONTROL = (
     "tests/test_privacy.py",
     "tests/test_register_merge_app.py",
     "tests/test_repo_settings.py",
+    "tests/test_watchdog.py",
     "tests/workflow_invariants_test.rb",
 )
 _SENSITIVE = (
