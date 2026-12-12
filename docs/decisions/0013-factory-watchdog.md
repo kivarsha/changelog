@@ -28,9 +28,17 @@ one armed, non-draft PR per sweep. Re-read the PR before writing: require an
 eligible author, an open same-repository head targeting `main`, unchanged
 SHA, no halt or park, and `mergeable: true` with `mergeable_state: behind`.
 Send the expected head SHA with the update. The App write starts normal PR
-checks; branch protection still controls the merge. On mint failure, warn
-and use the Actions token. Flag fallback in the rolling watchdog issue
-because downstream CI may not start.
+checks; branch protection still controls the merge. If minting fails, retry
+once. If neither attempt yields a token, skip the update and flag the run in
+the rolling watchdog issue. Never update with the Actions token.
+
+The separate `nudge` job runs on CI completion, regular schedule or dispatch from `main`
+when assignment is enabled. It uses the owner's assignment credential only
+in `factory-assign` for the comment POST. Use the read-only workflow token for
+PR state and check runs. Recheck the open, same-repository Copilot PR and expected
+head before posting. Require a conflict or a failed required check and no
+active Copilot session. Send fixed text once per head, at most twice per PR.
+Report unresolved PRs at the limit without pinging the owner.
 
 Check `factory:parked` issues daily. Verify one unedited bot notice bound
 to the current parking event (format in `AGENTS.md`). Remove only the parked
@@ -39,7 +47,8 @@ Skip halted issues. Only the owner clears a halt.
 
 ## Consequences
 The watchdog cannot create PRs, merge, close work, or bypass existing
-controllers. Automated repair requires a separately verified agent trigger.
+controllers. The owner PAT mention starts repair; it grants no merge authority.
 GitHub API failures fail the run; unverified state is not treated as success.
 An owner-dispatched probe may mention Copilot only on a marked, halted,
-owner-authored synthetic draft. Remove the probe after the live test.
+owner-authored synthetic draft. No App-token wake probe is required. Revisit
+the PAT if GitHub supports Copilot mentions from bot accounts.
