@@ -26,12 +26,13 @@ class RetroTests(unittest.TestCase):
                                           ([], [closed] * 2, 1), ([], [], 3)):
             with self.subTest(expected=expected), patch.object(retro, "api", side_effect=[
                 opened, recent, [{"name": retro.LABEL}]
-            ]), patch.object(retro, "run", return_value='{"number":9}') as write:
+            ]), patch.object(retro, "write_json", return_value='{"number":9}') as write:
                 retro.publish_proposals("sample/repo", DAYS, SUNDAY, NOW)
                 self.assertEqual(write.call_count, expected)
                 for call in write.call_args_list:
-                    self.assertIn("labels[]=factory:improve", call.args)
-                    body = next(field for field in call.args if field.startswith("body="))
+                    self.assertEqual(call.args[:2], ("repos/sample/repo/issues", "POST"))
+                    self.assertEqual(call.args[2]["labels"], [retro.LABEL])
+                    body = call.args[2]["body"]
                     form = body.split("](https://", 1)[1].split(")", 1)[0]
                     query = parse_qs(urlsplit("https://" + form).query)
                     self.assertEqual(query["template"], ["idea.yml"])
@@ -39,7 +40,7 @@ class RetroTests(unittest.TestCase):
                     self.assertNotIn("needs:decision", call.args)
 
     def test_quota_lookup_failure_never_files(self):
-        with patch.object(retro, "api", side_effect=[[], RuntimeError()]), patch.object(retro, "run") as write:
+        with patch.object(retro, "api", side_effect=[[], RuntimeError()]), patch.object(retro, "write_json") as write:
             with self.assertRaises(RuntimeError):
                 retro.publish_proposals("sample/repo", DAYS, SUNDAY, NOW)
             write.assert_not_called()
@@ -68,9 +69,7 @@ class RetroTests(unittest.TestCase):
             self.assertIn("/issues?state=", path)
             return issues.copy()
 
-        def write(_, method_flag, method, path, *fields):
-            self.assertEqual(method_flag, "--method")
-            data = dict(arg.split("=", 1) for arg in fields if "=" in arg)
+        def write(path, method, data):
             if path.endswith("/issues"):
                 item = issue(len(issues) + 10, created=NOW.isoformat())
                 item.update(title=data["title"], body=data["body"])
@@ -87,7 +86,7 @@ class RetroTests(unittest.TestCase):
                 patch.object(retro, "collect", side_effect=[ROW, dict.fromkeys(ROW)]), \
                 patch.object(retro.queue_metrics, "collect", return_value={"rechecks_per_merge": None}) as queue, \
                 patch.object(retro, "guardrail_reviews", return_value=None), patch.object(retro, "api", side_effect=api), \
-                patch.object(retro, "run", side_effect=write) as writes:
+                patch.object(retro, "write_json", side_effect=write) as writes:
             clock.now.return_value = NOW
             retro.main()
             writes.reset_mock()
