@@ -8,6 +8,8 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 APPLY = ROOT / "scripts/repo-settings/apply.sh"
+VERIFY = ROOT / "scripts/repo-settings/verify.sh"
+UPDATE = ROOT / "scripts/repo-settings/update_owner_issue.sh"
 
 FAKE_GH = r"""#!/usr/bin/env python3
 import json, os, sys
@@ -26,8 +28,8 @@ elif endpoint.endswith("/actions/secrets"):
     print("0")
 elif endpoint.endswith("/environments"):
     print("factory")
-elif endpoint.endswith("/environments/factory"):
-    print(json.dumps({"deployment_branch_policy": {
+elif endpoint.endswith(("/environments/factory", "/environments/factory-assign")):
+    print(json.dumps({"name": endpoint.split("/")[-1], "deployment_branch_policy": {
         "custom_branch_policies": True, "protected_branches": False}}))
 elif endpoint.endswith("/deployment-branch-policies"):
     print(json.dumps([{"branch_policies": [{
@@ -37,16 +39,20 @@ elif endpoint == "repos/kivarsha/changelog":
 elif endpoint == "apps/github-actions":
     print("15368")
 elif endpoint.endswith("/rulesets"):
-    if mode == "existing-rules":
+    if "rules" in mode:
         print("123")
+elif endpoint.endswith("/rulesets/123"):
+    print(os.environ["MOCK_RULESET"])
+elif endpoint.endswith("/7/comments?per_page=100"):
+    print(os.environ.get("MOCK_COMMENTS", "[[]]"))
 else:
     raise SystemExit("unexpected fake API request: " + endpoint)
 """
 
 
 class RepoSettingsTests(unittest.TestCase):
-    def run_apply(self, phase, mode="", **overrides):
-        with tempfile.TemporaryDirectory() as directory:
+    def run_apply(self, phase, mode="", script=APPLY, **overrides):
+        with tempfile.TemporaryDirectory(dir=ROOT) as directory:
             path = Path(directory)
             fake = path / "gh"
             fake.write_text(FAKE_GH)
@@ -58,7 +64,7 @@ class RepoSettingsTests(unittest.TestCase):
                 "MOCK_MODE": mode,
             } | overrides
             result = subprocess.run(
-                ["bash", str(APPLY), phase], env=env, text=True, capture_output=True
+                ["bash", str(script), phase], env=env, text=True, capture_output=True
             )
             calls = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
             return result, calls
@@ -104,6 +110,7 @@ class RepoSettingsTests(unittest.TestCase):
         self.assertEqual({check["context"]: check["integration_id"] for check in checks}, {
             "ci-core": 15368, "ci-ios": 15368,
             "factory/plan-scope": 100, "factory/privacy": 100,
+            "factory/invariants": 100, "factory/review": 100,
         })
 
     def test_rules_reject_shared_actions_issuer(self):
@@ -114,14 +121,66 @@ class RepoSettingsTests(unittest.TestCase):
         self.assertFalse(any("POST" in call["args"] or "PUT" in call["args"] for call in calls))
 
     def test_rules_update_existing_ruleset(self):
-        result, calls = self.run_apply("rules", "existing-rules", FACTORY_APP_ID="100")
+        original = {
+            "name": "factory-main", "target": "branch", "enforcement": "active",
+            "conditions": {"ref_name": {"include": ["refs/heads/main"], "exclude": []}},
+            "bypass_actors": [], "rules": [
+                {"type": "pull_request", "parameters": {"required_approving_review_count": 1}},
+                {"type": "required_status_checks", "parameters": {"required_status_checks": [
+                    {"context": "custom-check", "integration_id": 101},
+                    {"context": "factory/privacy", "integration_id": 15368},
+                ]}},
+            ],
+        }
+        def run(script, rules):
+            return self.run_apply("rules", "existing-rules", script, FACTORY_APP_ID="100",
+                                  MOCK_RULESET=json.dumps(rules))
+        self.assertNotEqual(run(VERIFY, original)[0].returncode, 0)
+        result, calls = run(APPLY, original)
         self.assertEqual(result.returncode, 0, result.stderr)
         write = next(call for call in calls if "PUT" in call["args"])
         self.assertIn("repos/kivarsha/changelog/rulesets/123", write["args"])
-        rules = json.loads(write["payload"])["rules"]
+        installed = json.loads(write["payload"])
+        rules = installed["rules"]
+        self.assertIn(original["rules"][0], rules)
         checks = next(rule for rule in rules if rule["type"] == "required_status_checks")
         self.assertTrue(checks["parameters"]["strict_required_status_checks_policy"])
-        self.assertEqual(len(checks["parameters"]["required_status_checks"]), 4)
+        sources = checks["parameters"]["required_status_checks"]
+        self.assertEqual(len(sources), 7)
+        self.assertIn({"context": "custom-check", "integration_id": 101}, sources)
+        self.assertIn({"context": "factory/privacy", "integration_id": 100}, sources)
+        self.assertEqual(run(VERIFY, installed)[0].returncode, 0)
+        review = next(check for check in sources if check["context"] == "factory/review")
+        review["integration_id"] = 15368
+        self.assertNotEqual(run(VERIFY, installed)[0].returncode, 0)
+        review["integration_id"] = 100
+        installed["bypass_actors"] = [{"actor_type": "Integration", "actor_id": 100}]
+        self.assertNotEqual(run(VERIFY, installed)[0].returncode, 0)
+
+    def test_verify_environment_rejects_wildcard(self):
+        self.assertEqual(self.run_apply("environments", script=VERIFY)[0].returncode, 0)
+        self.assertNotEqual(self.run_apply("environments", "broad", VERIFY)[0].returncode, 0)
+
+    def test_issue_update_only_writes_one_owned_marked_comment_on_main(self):
+        def run(ref, comments):
+            return self.run_apply("", script=UPDATE, GITHUB_REF=ref, GITHUB_REPOSITORY="kivarsha/changelog",
+                                  MOCK_COMMENTS=json.dumps(comments))
+        result, calls = run("refs/heads/feature", [[]])
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(calls, [])
+        result, calls = run("refs/heads/main", [[]])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        post = next(call for call in calls if "POST" in call["args"])
+        body = next(arg.removeprefix("body=") for arg in post["args"] if arg.startswith("body="))
+        owned = {"id": 123, "body": body, "user": {"id": 41898282, "login": "github-actions[bot]"}}
+        other = owned | {"user": {"id": 456, "login": "someone-else"}}
+        result, calls = run("refs/heads/main", [[other], [owned]])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(calls), 1)
+        result, calls = run("refs/heads/main", [[other], [owned | {"body": body.split("\n")[0] + "\nold"}]])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        patch = next(call for call in calls if "PATCH" in call["args"])
+        self.assertIn("repos/kivarsha/changelog/issues/comments/123", patch["args"])
 
     def test_auto_merge_refuses_private_repo(self):
         result, calls = self.run_apply("auto-merge", "private")

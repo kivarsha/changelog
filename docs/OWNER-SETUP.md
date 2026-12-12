@@ -58,8 +58,8 @@ credentials or denylist contents in repository content, logs or chat.
    Actions budget and verify whether it stops usage at the limit. Monitor
    Copilot and other AI usage separately.
 
-The planner, credential isolation and automatic assignment are not yet
-verified. Do not use real tokens before the staged checks above.
+Issue #7 records successful assignment. Keep the isolation steps above for
+rotation and recovery; do not request the assignment token again.
 Fine-grained token requirements are documented for
 [assignment](https://github.github.com/gh-aw/reference/copilot-cloud-agent/#authentication)
 and [inference](https://github.github.com/gh-aw/reference/auth/#copilot_github_token).
@@ -69,7 +69,16 @@ and [inference](https://github.github.com/gh-aw/reference/auth/#copilot_github_t
 1. Keep interaction limits at collaborators only and renew before expiration.
    Verify secret scanning, push protection, Dependabot alerts, CodeQL and
    private vulnerability reporting.
-2. After the trusted check issuer and its environment restriction are
+2. Follow the [browser setup for the private check issuer](../scripts/repo-settings/check-setup.txt).
+   The main-only setup workflow maintains one marked comment on issue #7.
+   It checks every six hours in case an automated merge did not trigger a push run.
+   Control-plane review uses the planner's existing `COPILOT_GITHUB_TOKEN`
+   inference secret in the main-only `factory` environment.
+   The check issuer needs Checks write and implicit Metadata read only.
+   Do not use the merger registration helper for it.
+   `bash scripts/repo-settings/verify.sh environments` checks the effective
+   branch and tag settings for both environments without reading secrets.
+3. After the trusted check issuer and its environment restriction are
    independently verified, review and run
    `python3 scripts/repo-settings/register_merge_app.py --headless` on a
    trusted computer with owner credentials. Share its one-time form URL
@@ -78,11 +87,12 @@ and [inference](https://github.github.com/gh-aw/reference/auth/#copilot_github_t
    or logs, and paste it at the hidden terminal prompt. Install the App only
    on this repository. The helper sends the key directly to the `factory`
    environment. The phone and GitHub registration flow is not yet verified.
-3. Set the private-term denylist only in a reviewed trusted privacy job or
-   service. Never show, print, commit or send its value. The guard is not
-   implemented yet.
-4. After the walking loop works and the checks are implemented, review and
-   apply the `rules` phase with the verified factory App ID. Verify strict
-   mode, every check issuer and the no-bypass rule.
+4. Instead of editing the ruleset in the browser, the owner can review
+   `scripts/repo-settings/apply.sh` and run its `rules` phase with the
+   independently verified numeric `FACTORY_APP_ID`. It keeps unrelated
+   required contexts and their issuers. Run
+   `bash scripts/repo-settings/verify.sh rules` with the same App ID after
+   either setup path. Confirm GitHub blocks stale or wrong-source results
+   before enabling merges. The settings scripts do not prove this behavior.
 
 Signing credentials, App Store Connect and TestFlight setup follow hardening.
