@@ -8,6 +8,13 @@ import unittest
 
 WORKFLOW = Path(__file__).resolve().parents[1] / ".github/workflows/factory-auto-merge.yml"
 SHA = "a" * 40
+ARM = f"pr merge 7 --repo kivarsha/changelog --auto --merge --match-head-commit {SHA}"
+READY = "pr ready 7 --repo kivarsha/changelog"
+WORK = [
+    {"event": event, "created_at": f"2026-01-01T00:0{i}:00Z",
+     "performed_via_github_app": {"id": 1143301}}
+    for i, event in enumerate(("copilot_work_started", "copilot_work_finished"))
+]
 
 
 class AutoMergeWorkflowTests(unittest.TestCase):
@@ -23,7 +30,8 @@ class AutoMergeWorkflowTests(unittest.TestCase):
     def execute(
         self, pull, *, run_sha=SHA, conclusion="success", event_name="workflow_run",
         event_pull_requests=None, associated_prs=None, failed_merge_state=None, timeline=None,
-        checks=None,
+        checks=None, required=("ci-core", "ci-ios"), after_checks=None, after_ready=None,
+        next_timeline=None,
     ):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -31,6 +39,15 @@ class AutoMergeWorkflowTests(unittest.TestCase):
             (root / "after.json").write_text(json.dumps(failed_merge_state or pull))
             (root / "associated.json").write_text(json.dumps(associated_prs or [{"number": 7}]))
             (root / "timeline.json").write_text(json.dumps([timeline or []]))
+            if next_timeline is not None:
+                (root / "next-timeline.json").write_text(json.dumps([next_timeline]))
+            for name, value in (("after-checks", after_checks), ("after-ready", after_ready)):
+                if value is not None:
+                    (root / name).write_text(json.dumps(value))
+            (root / "rules.json").write_text(json.dumps([[{
+                "type": "required_status_checks",
+                "parameters": {"required_status_checks": [{"context": name} for name in required]},
+            }]]))
             (root / "checks.json").write_text(json.dumps(checks if checks is not None else [
                 {"name": "ci-core", "state": "SUCCESS"}, {"name": "ci-ios", "state": "SUCCESS"},
             ]))
@@ -48,17 +65,24 @@ class AutoMergeWorkflowTests(unittest.TestCase):
                 "case \"$1\" in\n"
                 "  api)\n"
                 "    case \"$*\" in\n"
+                "      *\"--paginate --slurp repos/$GH_REPO/rules/branches/main\") cat \"$FIXTURE_ROOT/rules.json\" ;;\n"
                 "      *\"commits/\"*\"/pulls\"*) jq -r '.[].number' \"$FIXTURE_ROOT/associated.json\" ;;\n"
                 "      *\"pulls?state=open\"*) printf '7\\n' ;;\n"
-                "      *\"issues/7/timeline\"*) cat \"$FIXTURE_ROOT/timeline.json\" ;;\n"
+                "      *\"--paginate --slurp repos/$GH_REPO/issues/7/timeline?per_page=100\") cat \"$FIXTURE_ROOT/timeline.json\" ;;\n"
                 "      *\"pulls/7\"*) if [ -f \"$FIXTURE_ROOT/failed\" ]; then cat \"$FIXTURE_ROOT/after.json\"; "
                 "elif [ -f \"$FIXTURE_ROOT/ready\" ]; then jq '.draft = false' \"$FIXTURE_ROOT/pull.json\"; "
                 "else cat \"$FIXTURE_ROOT/pull.json\"; fi ;;\n"
                 "      *) echo \"unmatched API: $*\" >&2; exit 1 ;;\n"
                 "    esac ;;\n"
-                "  pr) shift; if [ \"$1\" = checks ]; then cat \"$FIXTURE_ROOT/checks.json\"; exit 0; fi; "
+                "  pr) shift; if [ \"$1\" = checks ]; then "
+                "[ \"$*\" = \"checks 7 --repo $GH_REPO --required --json name,state\" ] || exit 1; "
+                "cd \"$FIXTURE_ROOT\" || exit 1; "
+                "if [ -f after-checks ]; then mv after-checks pull.json; fi; "
+                "if [ -f next-timeline.json ]; then mv next-timeline.json timeline.json; fi; "
+                "cat checks.json; exit 0; fi; "
                 "printf 'pr %s\\n' \"$*\" >> \"$FIXTURE_ROOT/calls\"; "
-                "if [ \"$1\" = ready ]; then touch \"$FIXTURE_ROOT/ready\"; exit 0; fi; "
+                "if [ \"$1\" = ready ]; then cd \"$FIXTURE_ROOT\" || exit 1; touch ready; "
+                "if [ -f after-ready ]; then mv after-ready pull.json; fi; exit 0; fi; "
                 "if [ \"$FAIL_MERGE\" = true ]; then touch \"$FIXTURE_ROOT/failed\"; exit 1; fi ;;\n"
                 "  *) exit 1 ;;\n"
                 "esac\n"
@@ -91,7 +115,7 @@ class AutoMergeWorkflowTests(unittest.TestCase):
     def test_auto_merge_is_enabled_only_for_ci_on_current_head(self):
         status, calls = self.execute(self.eligible_pull())
         self.assertEqual(status, 0)
-        self.assertEqual(calls, ["pr merge 7 --repo kivarsha/changelog --auto --merge"])
+        self.assertEqual(calls, [ARM])
 
         status, calls = self.execute(self.eligible_pull(), run_sha="b" * 40)
         self.assertEqual(status, 0)
@@ -100,13 +124,13 @@ class AutoMergeWorkflowTests(unittest.TestCase):
     def test_falls_back_to_live_pull_requests_by_head_sha(self):
         status, calls = self.execute(self.eligible_pull(), event_pull_requests=[])
         self.assertEqual(status, 0)
-        self.assertEqual(calls, ["pr merge 7 --repo kivarsha/changelog --auto --merge"])
+        self.assertEqual(calls, [ARM])
 
     def test_schedule_sweeps_open_pull_requests(self):
         for event in ("schedule", "workflow_dispatch"):
             status, calls = self.execute(self.eligible_pull(), event_name=event)
             self.assertEqual(status, 0)
-            self.assertEqual(calls, ["pr merge 7 --repo kivarsha/changelog --auto --merge"])
+            self.assertEqual(calls, [ARM])
 
     def test_failed_ci_does_not_enable_auto_merge(self):
         status, calls = self.execute(self.eligible_pull(), conclusion="failure")
@@ -119,7 +143,7 @@ class AutoMergeWorkflowTests(unittest.TestCase):
         self.assertEqual(status, 0)
         self.assertEqual(calls, [
             "pr merge 7 --repo kivarsha/changelog --disable-auto",
-            "pr merge 7 --repo kivarsha/changelog --auto --merge",
+            ARM,
         ])
 
         status, calls = self.execute(pull, conclusion="failure")
@@ -153,17 +177,16 @@ class AutoMergeWorkflowTests(unittest.TestCase):
 
     def test_completed_copilot_draft_requires_current_green_checks(self):
         pull = self.eligible_pull(draft=True, assignees=[{"id": 198982749}])
-        timeline = [
-            {"event": "copilot_work_started", "created_at": "2026-01-01T00:00:00Z",
-             "performed_via_github_app": {"id": 1143301}},
-            {"event": "copilot_work_finished", "created_at": "2026-01-01T00:01:00Z",
-             "performed_via_github_app": {"id": 1143301}},
-        ]
+        timeline = WORK
         status, calls = self.execute(pull, timeline=timeline)
         self.assertEqual(status, 0)
-        self.assertEqual(calls, ["pr ready 7 --repo kivarsha/changelog",
-                                 "pr merge 7 --repo kivarsha/changelog --auto --merge"])
+        self.assertEqual(calls, [READY, ARM])
         for invalid in (
+            [], [timeline[1]], timeline + [timeline[0] | {"created_at": "2026-01-01T00:03:00Z"}],
+            [timeline[0], timeline[1] | {"created_at": timeline[0]["created_at"]}],
+            timeline + [timeline[0] | {"event": "copilot_work_queued"}],
+            [timeline[0], timeline[0] | {"created_at": "2026-01-01T00:00:30Z"},
+             timeline[1], timeline[1] | {"created_at": "2026-01-01T00:03:00Z"}],
             timeline + [{"event": "copilot_work_started", "created_at": "2026-01-01T00:02:00Z"}],
             timeline + [{"event": "commented", "created_at": "2026-01-01T00:02:00Z",
                          "body": "@copilot please revise"}],
@@ -183,6 +206,27 @@ class AutoMergeWorkflowTests(unittest.TestCase):
         self.assertEqual((status, calls), (0, []))
         status, calls = self.execute(pull | {"labels": [{"name": "factory:halt"}]}, timeline=timeline)
         self.assertEqual((status, calls), (0, []))
+
+    def test_requires_all_live_required_checks_and_successful_ci(self):
+        pull = self.eligible_pull(draft=True, user={"id": 198982749, "type": "Bot"})
+        self.assertEqual(self.execute(pull, timeline=WORK, event_name="schedule"), (0, [READY, ARM]))
+        for overrides in ({"checks": []}, {"required": ()}, {"conclusion": "failure"},
+                          {"required": ("ci-core", "ci-ios", "another-check")}):
+            with self.subTest(overrides=overrides):
+                self.assertEqual(self.execute(pull, timeline=WORK, **overrides), (0, []))
+
+    def test_rechecks_live_pr_and_lifecycle_around_ready(self):
+        pull = self.eligible_pull(draft=True, assignees=[{"id": 198982749}])
+        for change in ({"head": pull["head"] | {"sha": "b" * 40}},
+                       {"labels": [{"name": "factory:halt"}]}, {"base": {"ref": "release"}}):
+            with self.subTest(change=change):
+                changed = pull | change
+                self.assertEqual(self.execute(pull, timeline=WORK, after_checks=changed), (0, []))
+                self.assertEqual(self.execute(pull, timeline=WORK, after_ready=changed), (0, [READY]))
+        self.assertEqual(self.execute(pull, timeline=WORK, after_checks=pull | {"assignees": []}), (0, []))
+        self.assertEqual(self.execute(pull, timeline=WORK, next_timeline=WORK + [
+            WORK[0] | {"created_at": "2026-01-01T00:02:00Z"},
+        ]), (0, []))
 
 
 if __name__ == "__main__":
