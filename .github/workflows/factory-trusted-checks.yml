@@ -1,0 +1,68 @@
+name: Trusted factory checks
+on:
+  workflow_run: # zizmor: ignore[dangerous-triggers]
+    workflows: [CI]
+    types: [completed]
+
+permissions: {}
+concurrency:
+  group: trusted-checks-${{ github.event.workflow_run.head_repository.id }}-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: false
+
+jobs:
+  evaluate:
+    if: >-
+      github.ref == 'refs/heads/main' && github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    environment: factory
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    outputs:
+      report: ${{ steps.evaluate.outputs.report }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: main
+          persist-credentials: false
+      - id: evaluate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FACTORY_ALLOWED_AUTHORS: ${{ vars.FACTORY_ALLOWED_AUTHORS || '["kivarsha"]' }}
+          FACTORY_PRIVACY_DENYLIST: ${{ secrets.FACTORY_PRIVACY_DENYLIST }}
+        run: python3 -m scripts.factory.trusted_checks evaluate
+
+  publish:
+    needs: evaluate
+    if: github.ref == 'refs/heads/main' && needs.evaluate.outputs.report != ''
+    environment: factory
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      checks: read
+      contents: read
+      issues: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: main
+          persist-credentials: false
+      - id: issuer
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.FACTORY_APP_ID }}
+          private-key: ${{ secrets.FACTORY_APP_PRIVATE_KEY }}
+          permission-checks: write
+      - name: Publish for the verified live head
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APP_TOKEN: ${{ steps.issuer.outputs.token }}
+          COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}
+          FACTORY_APP_ID: ${{ vars.FACTORY_APP_ID }}
+          FACTORY_ALLOWED_AUTHORS: ${{ vars.FACTORY_ALLOWED_AUTHORS || '["kivarsha"]' }}
+          REPORT: ${{ needs.evaluate.outputs.report }}
+        run: python3 -m scripts.factory.trusted_checks publish

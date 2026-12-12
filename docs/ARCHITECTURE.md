@@ -62,9 +62,37 @@ Merges made with workflow token may not trigger push workflow, so six-hour
 sweep builds latest unbuilt `main` revision. Intermediate merges can batch
 into that artifact.
 
-Later public factory requires trusted scope/privacy gates and independent
-cross-family review for control-plane changes. Not yet implemented or
-verified. Signing and TestFlight follow public hardening.
+The trusted factory workflow runs from `main` after PR CI. It compares
+complete Git trees by object ID, reads changed blobs as text and runs
+protected policy. It never checks out a PR, runs its scripts, or downloads
+its artifacts. Unsupported inputs (including binary files, symlinks,
+truncated responses, over 200 paths or over 2 MiB of changed blobs) fail
+closed. A separate job rechecks the live PR and publishes results on its
+head with the checks-only App. Control-plane diffs go to review only after
+the other three checks pass. Neither model receives credentials or the
+privacy denylist.
+
+For `factory/plan-scope`, link exactly one open plan issue using GitHub’s
+closing-issue link. On that issue, the owner posts one unedited comment:
+
+```text
+/approve-scope #17 123456
+["App/Example.swift", "Packages/Core/Tests/CoreTests/Example*"]
+```
+
+Replace `17` with the PR number and `123456` with the numeric ID of the
+unchanged Factory plan comment (from its permalink). Approve only the paths
+needed for that plan, including both ends of a rename. Up to 25 paths;
+wildcards may match only a filename suffix after a literal prefix. A plain
+`/approve` resolves an assignment decision but grants no file scope.
+Rerun the PR’s CI after approval. Each evaluation checks the seven-day
+approval window and binds the result to the current base and head.
+
+The owner must install the App and verify the source-pinned, strict ruleset
+with a synthetic PR. A passing check is a snapshot: expiry or a later
+issue edit does not revoke a published result at merge time. Keep ADR 0010’s
+residual risk until enforcement is verified. Signing and TestFlight follow
+public hardening.
 
 Dependabot groups action and Swift patch/minor updates, waits seven days
 cooldown, limits each ecosystem to three open update PRs. Generated gh-aw

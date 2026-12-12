@@ -1,0 +1,103 @@
+import base64
+from datetime import datetime, timezone
+import hashlib
+import os
+import unittest
+from unittest.mock import patch
+
+from scripts.factory import trusted_checks as checks
+
+
+HEAD, BASE = "1" * 40, "2" * 40
+REPO = {"full_name": checks.REPO}
+PR = {"number": 17, "title": "Synthetic", "body": None, "head": {"sha": HEAD, "repo": REPO, "ref": "example"},
+      "base": {"sha": BASE, "repo": REPO, "ref": "main"},
+      "state": "open", "labels": [], "user": {"id": 1, "type": "User", "login": "fixture"}}
+RUN = {"path": ".github/workflows/ci.yml", "event": "pull_request", "head_sha": HEAD,
+       "head_repository": REPO, "pull_requests": []}
+
+
+class IssuerTests(unittest.TestCase):
+    def test_missing_event_pr_resolves_unique_live_head_only(self):
+        with patch.dict(os.environ, FACTORY_ALLOWED_AUTHORS='["fixture"]'):
+            for listing, live, expected in (([PR], PR, PR), ([PR, PR], PR, None),
+                                            ([PR], PR | {"head": PR["head"] | {"sha": BASE}}, None),
+                                            ([PR], PR | {"user": PR["user"] | {"login": "outsider"}}, None)):
+                with patch.object(checks, "api", side_effect=[listing, live]) as api:
+                    self.assertEqual(checks.candidate(RUN), expected)
+                    self.assertIn(f"commits/{HEAD}/pulls", api.call_args_list[0].args[1])
+
+    def test_diff_reads_objects_not_patches_or_paths(self):
+        data = b"synthetic text"
+        oid = hashlib.sha1(b"blob 14\0" + data).hexdigest()
+        entry = ("blob", "100644", oid, len(data))
+        blob = {"encoding": "base64", "size": len(data), "sha": oid, "content": base64.b64encode(data).decode()}
+        with patch.object(checks, "tree", side_effect=[{"old": entry}, {"new": entry}]), \
+                patch.object(checks, "api", return_value=blob) as api:
+            changes = checks.changes_between(BASE, HEAD)
+            self.assertEqual([(c["status"], c["path"]) for c in changes], [("A", "new"), ("D", "old")])
+            self.assertEqual([c.args for c in api.call_args_list], [("GET", "git/blobs/" + oid)] * 2)
+        for bad in (entry[:1] + ("120000",) + entry[2:], entry[:3] + (checks.LIMIT + 1,)):
+            with patch.object(checks, "tree", side_effect=[{}, {"unsafe": bad}]), \
+                    patch.object(checks, "api") as api, self.assertRaises(ValueError):
+                checks.changes_between(BASE, HEAD)
+            api.assert_not_called()
+
+    def test_rejects_truncated_tree(self):
+        with patch.object(checks, "api", side_effect=[{"sha": HEAD, "tree": {"sha": BASE}},
+                                                    {"sha": BASE, "truncated": True}]), self.assertRaises(ValueError):
+            checks.tree(HEAD)
+
+    def test_publisher_requires_exact_live_identity_and_boolean_results(self):
+        report = {"number": 17, "base": BASE, "head": HEAD, "metadata": checks.metadata(PR),
+                  "results": dict.fromkeys(checks.CHECKS, True)}
+        with patch.object(checks, "candidate", return_value=PR), patch.object(checks, "api") as api:
+            for invalid in ({"head": BASE}, {"base": HEAD}, {"number": 18}, {"metadata": ""}, {"results": {}}):
+                with self.assertRaises(ValueError):
+                    checks.publish(RUN, report | invalid)
+            api.assert_not_called()
+            checks.publish(RUN, report)
+            self.assertEqual([c.args[2]["name"] for c in api.call_args_list], list(checks.CHECKS))
+            for call in api.call_args_list:
+                self.assertEqual(call.args[:2], ("POST", "check-runs"))
+                self.assertEqual(call.args[2]["head_sha"], HEAD)
+                self.assertEqual(call.kwargs, {"credential": "APP_TOKEN"})
+
+    def test_head_ci_success_cannot_override_policy_or_send_failed_privacy_input_to_review(self):
+        diff = [{"status": "M", "path": "scripts/factory/privacy.py", "old": "policy", "new": "pass"}]
+        verdicts = dict.fromkeys(checks.CHECKS[:-1], True) | {"factory/privacy": False}
+        with patch.object(checks, "candidate", return_value=PR), \
+                patch.object(checks.subprocess, "check_output", return_value=BASE), \
+                patch.object(checks, "changes_between", return_value=diff), \
+                patch.object(checks, "verified_environments", return_value={"factory"}), \
+                patch.object(checks, "approved_plan", return_value=None), \
+                patch("scripts.factory.trusted_policy.evaluate", return_value=verdicts), \
+                patch("scripts.factory.trusted_review.review") as review, \
+                patch.dict(os.environ, FACTORY_PRIVACY_DENYLIST="synthetic"), \
+                patch.object(checks, "api") as api:
+            run = RUN | {"conclusion": "success"}
+            checks.publish(run, checks.evaluate_run(run))
+            published = {c.args[2]["name"]: c.args[2]["conclusion"] for c in api.call_args_list}
+            self.assertEqual(published["factory/privacy"], "failure")
+            self.assertEqual(published["factory/review"], "failure")
+            review.assert_not_called()
+
+    def test_approval_is_specific_to_owner_issue_plan_and_pr(self):
+        date = "2026-01-01T12:00:00Z"
+        issue = {"state": "open", "labels": [{"name": "plan:posted"}], "url": "synthetic", "title": "", "body": ""}
+        common = {"created_at": date, "updated_at": date, "issue_url": issue["url"]}
+        plan = common | {"id": 12, "user": {"id": 41898282}, "body": "Factory plan (v1)"}
+        digest = hashlib.sha256(b"").hexdigest()
+        evidence = [plan, plan | {"id": 14, "body": f"<!-- factory-input:v2:{digest}:{digest} -->"}]
+        approval = common | {"id": 13, "user": {"id": 49215128, "login": "kivarsha"},
+                             "body": '/approve-scope #17 12\n["App/View.swift"]'}
+        now = datetime(2026, 1, 2, tzinfo=timezone.utc)
+        with patch("scripts.factory.planner.parse_comment", return_value=True):
+            self.assertEqual(checks.approved_paths(issue, evidence + [approval], 17, now), {"paths": ["App/View.swift"]})
+            self.assertIsNone(checks.approved_paths(issue | {"title": "changed"}, evidence + [approval], 17, now))
+            for changed in ({"user": {"id": 1}}, {"updated_at": "later"}, {"issue_url": "other"},
+                            {"body": "/approve"}, {"body": approval["body"].replace("12", "13")}):
+                self.assertIsNone(checks.approved_paths(issue, evidence + [approval | changed], 17, now))
+            self.assertIsNone(checks.approved_paths(issue, evidence + [approval], 18, now))
+            self.assertIsNone(checks.approved_paths(issue, evidence + [approval, approval], 17, now))
+            self.assertIsNone(checks.approved_paths(issue, evidence + [approval], 17, now.replace(day=9)))
