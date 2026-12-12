@@ -21,6 +21,7 @@ jobs:
     permissions:
       checks: read
       contents: write
+      issues: write
       pull-requests: write
       statuses: read
     steps:
@@ -44,6 +45,7 @@ jobs:
       - name: Reconcile native auto-merge
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
+          ISSUE_TOKEN: ${{ github.token }}
           USING_APP: ${{ steps.app-token.outputs.token != '' }}
           MIGRATION_VERIFIED: ${{ vars.FACTORY_APP_MERGE_VERIFIED }}
           FACTORY_APP_ID: ${{ vars.FACTORY_APP_ID }}
@@ -70,7 +72,7 @@ jobs:
             return 1
           }
 
-          # Both ready and arm require the same live PR, head, and safety gates.
+          # Readiness, merge, and blocked closure share the live PR identity checks.
           eligible() {
             jq -e --arg action "$1" --arg sha "$checked_sha" --arg repo "$GH_REPO" \
               --argjson allowed "$ALLOWED_AUTHORS" '
@@ -78,20 +80,64 @@ jobs:
               (.user.type == "User" and ($allowed | index($pr.user.login) != null)) as $human |
               (.user.type == "Bot" and .user.id == 198982749) as $agent |
               ($agent or ($human and any(.assignees[]?; .id == 198982749))) as $copilot |
+              ($copilot and ((.title // "") | startswith("Blocked:"))) as $blocked |
               .state == "open" and .base.ref == "main" and
               .head.repo.full_name == $repo and .head.sha == $sha and
-              ($labels | index("factory:halt") == null and index("factory:parked") == null and
-               index("needs:decision") == null and index("factory:rejected") == null) and
-              (($copilot and ((.title // "") | startswith("Blocked:"))) | not) and
-              (if $action != "arm" then
-                 .draft == ($action == "ready") and $copilot
+              ($labels | index("factory:halt") == null) and
+              (if $action == "close" then
+                 .draft == true and $blocked
                else
-                 .draft == false and
-                 (if .user.id == 49699333 then
-                    ($labels | index("factory:dependabot-ready") != null and
-                     index("factory:major-pending") == null)
-                  else $agent or ($allowed | index($pr.user.login) != null) end)
+                 ($labels | index("factory:parked") == null and
+                  index("needs:decision") == null and index("factory:rejected") == null) and
+                 ($blocked | not) and
+                 (if $action != "arm" then
+                    .draft == ($action == "ready") and $copilot
+                  else
+                    .draft == false and
+                    (if .user.id == 49699333 then
+                       ($labels | index("factory:dependabot-ready") != null and
+                        index("factory:major-pending") == null)
+                     else $agent or ($allowed | index($pr.user.login) != null) end)
+                  end)
                end)' >/dev/null
+          }
+
+          issue_gh() {
+            GH_TOKEN="$ISSUE_TOKEN" gh "$@"
+          }
+
+          close_blocked_draft() {
+            local links issue path live notice comments
+            links="$(gh pr view "$number" --repo "$GH_REPO" --json closingIssuesReferences)"
+            issue="$(jq -r --arg repo "$GH_REPO" '
+              [.closingIssuesReferences[] |
+               select((.repository.owner.login + "/" + .repository.name | ascii_downcase) ==
+                      ($repo | ascii_downcase)) | .number] | unique |
+              if length == 1 then .[0] else empty end
+            ' <<<"$links")"
+            if [ -n "$issue" ]; then
+              [[ "$issue" =~ ^[1-9][0-9]*$ ]]
+              path="repos/$GH_REPO/issues/$issue"
+              live="$(issue_gh api "$path")"
+              if jq -e '.state == "open" and (has("pull_request") | not)' <<<"$live" >/dev/null; then
+                if ! jq -e 'any(.labels[]; .name == "factory:parked")' <<<"$live" >/dev/null; then
+                  issue_gh api "repos/$GH_REPO/labels/factory%3Aparked" --silent ||
+                    issue_gh label create factory:parked --repo "$GH_REPO" ||
+                    issue_gh api "repos/$GH_REPO/labels/factory%3Aparked" --silent
+                  issue_gh api --method POST "$path/labels" -f 'labels[]=factory:parked' --silent
+                fi
+                notice="Copilot reported blocked work in #$number. The issue stays open for manual review."
+                comments="$(issue_gh api --paginate --slurp "$path/comments?per_page=100")"
+                if ! jq -e --arg notice "$notice" 'any(.[][]; .user.id == 41898282 and .body == $notice)' \
+                  <<<"$comments" >/dev/null; then
+                  issue_gh api --method POST "$path/comments" -f "body=$notice" --silent
+                fi
+              fi
+            else
+              echo "::warning::Blocked PR #$number has no unambiguous linked issue in this repository."
+            fi
+            gh pr close "$number" --repo "$GH_REPO" \
+              --comment "Closing this draft because Copilot marked the work blocked."
           }
 
           completed_session() {
@@ -228,6 +274,11 @@ jobs:
             checked_sha="$(jq -r '.head.sha' <<<"$pull")"
             checked_base="$(jq -r '.base.sha' <<<"$pull")"
             [[ "$checked_sha" =~ ^[0-9a-f]{40}$ ]]
+            if eligible close <<<"$pull"; then
+              if jq -e '.auto_merge != null' <<<"$pull" >/dev/null; then merge_or_closed --disable-auto; fi
+              if [ -z "$current" ]; then close_blocked_draft; fi
+              continue
+            fi
             if [ "$EVENT_NAME" = workflow_run ] && [ "$RUN_SHA" = "$checked_sha" ] &&
                [ "$RUN_CONCLUSION" != success ]; then
               if jq -e '.auto_merge != null' <<<"$pull" >/dev/null; then merge_or_closed --disable-auto; fi

@@ -46,9 +46,15 @@ guard may set it on a verified privacy hit. Ping @kivarsha privately on that
 path. Report only `privacy check failed`; never quote the match. Leave existing
 halts for owner review.
 
+Blocked Copilot work: keep the PR draft, prefix its title with `Blocked:`,
+and state the blocker in its body. Keep one linked issue in this repository.
+Do not commit placeholder changes. The controller closes the draft and
+parks the linked open issue for manual review. This status notice has no
+automatic resume condition.
+
 To defer an open issue, the factory bot adds `factory:parked` to that issue
 (create the repository label if missing).
-After labeling, post one unedited bot comment in this format:
+For automatic resume, post one unedited bot comment after labeling:
 
 ```text
 Parked: The implementation depends on the storage decision.

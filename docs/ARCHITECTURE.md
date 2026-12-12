@@ -63,6 +63,9 @@ comment; latter also got brief. Inference token excluded from gh-aw agent
 container. Assignment stays disabled while its token is a canary → full
 idea-to-merged-build loop and phone-push delivery not yet verified.
 Simulator artifact is not signed device build or TestFlight release.
+The merger closes blocked Copilot drafts unless halted. It uses the workflow
+token to park and comment on the single linked open issue in this repository,
+without expanding the factory App's permissions.
 Merges made with the fallback workflow token may not trigger push workflows, so the six-hour
 sweep builds latest unbuilt `main` revision. Intermediate merges can batch
 into that artifact.
