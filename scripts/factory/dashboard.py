@@ -5,6 +5,11 @@ import os
 import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from scripts.factory.metrics import recent_human_dispatches
 
 
 CHECKS = ("ci-core", "ci-ios")
@@ -193,9 +198,10 @@ def snapshot(name, allowed, now):
                 "stage": stage(item, labels, kind, checks), "kind": kind, "number": item["number"],
                 "title": item["title"], "updatedAt": iso(updated), "checks": checks,
             })
+    dispatches = recent_human_dispatches(name, now)
     repo.read()  # Fail closed if visibility changed while collecting pages.
     cards.sort(key=lambda card: (card["updatedAt"], card["number"]), reverse=True)
-    return {"updatedAt": iso(now), "cards": cards}
+    return {"updatedAt": iso(now), "cards": cards, "humanDispatches72h": dispatches}
 
 
 if __name__ == "__main__":

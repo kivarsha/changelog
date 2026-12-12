@@ -136,6 +136,7 @@ class RetroTests(unittest.TestCase):
         self.assertIn('<!-- factory-queue:v1 {"rechecks_per_merge": null} -->', digest)
         self.assertIn("/pulls?q=is%3Aopen+label%3Aneeds%3Adecision", digest)
         self.assertIn("Stopped after two red CI rounds: #23.", digest)
+        self.assertIn("Human factory dispatches, 2027-01-01 through 2027-01-03 (UTC): 12.", digest)
         self.assertIn("- [ ] Check agent docs for `caveman` full style.", digest)
         self.assertIn("Built / In progress / Next list against merged work and open issues", digest)
         self.assertIn("batch any updates in one PR. Use `humanizer`.", digest)
@@ -198,6 +199,35 @@ class RetroTests(unittest.TestCase):
         comment = {"user": {"id": retro.BOT_ID}, "body": marker + "\n" + json.dumps(record) + "\n-->"}
         with self.assertRaises(ValueError):
             retro.ledger([comment], SUNDAY)
+
+    def test_backfills_legacy_rows_without_treating_missing_dispatches_as_zero(self):
+        marker, _, _ = retro.ledger([], SUNDAY)
+        legacy = {key: value for key, value in ROW.items() if key != "human_dispatches"}
+        body = marker + "\n" + json.dumps({str(SUNDAY): legacy}) + "\n-->"
+        comment = {"id": 1, "user": {"id": retro.BOT_ID}, "body": body}
+        self.assertIsNone(retro.ledger([comment], SUNDAY)[2][str(SUNDAY)]["human_dispatches"])
+        with patch.object(retro, "collect", return_value=dict.fromkeys(retro.KEYS, 2)), \
+                patch.object(retro, "write_json"):
+            records = retro.record_metrics("sample/repo", 42, [comment], [SUNDAY], missing_only=True)
+        self.assertEqual(records[str(SUNDAY)], legacy | {"human_dispatches": 2})
+
+    def test_daily_job_refresh_preserves_complete_day_dispatch_evidence(self):
+        marker, _, _ = retro.ledger([], SUNDAY)
+        body = marker + "\n" + json.dumps({str(SUNDAY): ROW}) + "\n-->"
+        comment = {"id": 1, "user": {"id": retro.BOT_ID}, "body": body}
+        for sample in (dict.fromkeys(retro.KEYS), ROW | {"red_rounds": 2, "human_dispatches": 0}):
+            with self.subTest(sample=sample), patch.object(retro, "collect", return_value=sample), \
+                    patch.object(retro, "write_json"):
+                records = retro.record_metrics("sample/repo", 42, [comment], [SUNDAY])
+                self.assertEqual(records[str(SUNDAY)]["human_dispatches"], ROW["human_dispatches"])
+                self.assertEqual(records[str(SUNDAY)]["red_rounds"], sample["red_rounds"] or ROW["red_rounds"])
+
+    def test_digest_requires_all_three_complete_days_for_zero(self):
+        records = {day: {"human_dispatches": 0} for day in DAYS}
+        self.assertTrue(retro.dispatch_summary(records, SUNDAY).endswith("(UTC): 0."))
+        for missing in ({}, {"human_dispatches": None}):
+            records[str(SUNDAY - retro.DAY)] = missing
+            self.assertIn("unknown (incomplete evidence)", retro.dispatch_summary(records, SUNDAY))
 
     def test_guardrail_link_requires_current_bot_report(self):
         report = issue(7) | {"body": "<!-- factory-guardrail:weekly:v1:2026-12-28 -->\nSynthetic"}

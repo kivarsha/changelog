@@ -21,8 +21,9 @@ MACOS_ONLY = {WORKFLOWS + name for name in ("ci-ios.yml", "codeql-swift-shadow.y
 PLANNER = WORKFLOWS + "factory-planner.lock.yml"
 RED = {"failure", "startup_failure", "timed_out", "action_required"}
 KEYS = ("startup_failures", "red_main", "red_rounds", "macos_queue_wait_min",
-        "linux_actions_min", "macos_actions_min")
-RUN_FIELDS = "{total_count, rows: [.workflow_runs[] | {id,path,event,head_branch,head_sha,conclusion}]}"
+        "linux_actions_min", "macos_actions_min", "human_dispatches")
+RUN_FIELDS = ("{total_count, rows: [.workflow_runs[] | {id,path,event,head_branch,head_sha,conclusion,"
+              "actor: (.actor | {id,type})}]}")
 JOB_FIELDS = "{total_count, rows: [.jobs[] | {id,name,labels,status,conclusion,created_at,started_at,completed_at}]}"
 
 
@@ -46,9 +47,9 @@ def _rows(path, fields, first):
     return rows
 
 
-def _runs(repo, start, end):
+def _runs(repo, start, end, *, event=None):
     fmt = "%Y-%m-%dT%H:%M:%SZ"
-    query = urlencode({"created": f"{start:{fmt}}..{end:{fmt}}"})
+    query = urlencode({"created": f"{start:{fmt}}..{end:{fmt}}"} | ({"event": event} if event else {}))
     path = f"repos/{repo}/actions/runs?{query}"
     first = _page(path, RUN_FIELDS, 1)
     if first[0] < 1000:
@@ -56,7 +57,47 @@ def _runs(repo, start, end):
     if start == end:
         raise ValueError("Actions search limit at one second")
     mid = start + timedelta(seconds=int((end - start).total_seconds()) // 2)
-    return _runs(repo, start, mid) + _runs(repo, mid + timedelta(seconds=1), end)
+    runs = _runs(repo, start, mid, event=event) + _runs(repo, mid + timedelta(seconds=1), end, event=event)
+    ids = {row["id"] for row in runs}
+    if (len(runs) < first[0] or len(ids) != len(runs) or
+            any(type(row["id"]) is not int or row["id"] not in ids for row in first[1])):
+        raise ValueError("Incomplete Actions search")
+    return runs
+
+
+def human_dispatches(runs):
+    """Count original user dispatches. A custom App token does not establish where it ran."""
+    count = 0
+    for row in runs:
+        event, path = row.get("event"), row.get("path")
+        if isinstance(event, str) and event and event != "workflow_dispatch":
+            continue
+        if not isinstance(path, str) or not path:
+            return None
+        if not path.startswith(WORKFLOWS + "factory-"):
+            continue
+        actor = row.get("actor")
+        if (event != "workflow_dispatch" or not isinstance(actor, dict) or type(actor.get("id")) is not int
+                or actor["id"] <= 0):
+            return None
+        if actor.get("type") == "Bot" and actor["id"] == watchdog.BOT_ID:
+            continue
+        if actor.get("type") != "User":
+            return None
+        count += 1
+    return count
+
+
+def recent_human_dispatches(repo, end):
+    """72 hours preceding the UTC snapshot timestamp, exclusive of its final second."""
+    end = end.astimezone(timezone.utc).replace(microsecond=0)
+    try:
+        runs = _runs(repo, end - timedelta(hours=72), end - timedelta(seconds=1), event="workflow_dispatch")
+        if any(row.get("event") != "workflow_dispatch" for row in runs):
+            return None
+        return human_dispatches(runs)
+    except (OSError, RuntimeError, TypeError, ValueError, KeyError):
+        return None
 
 
 def _minutes(job, start, end):
@@ -117,8 +158,9 @@ def collect(repo, day):
     result = dict.fromkeys(KEYS, 0)
     try:
         runs = _runs(repo, start, start + timedelta(days=1, seconds=-1))
-    except (RuntimeError, ValueError, KeyError):
+    except (OSError, RuntimeError, TypeError, ValueError, KeyError):
         return dict.fromkeys(KEYS)
+    result["human_dispatches"] = human_dispatches(runs)
     pr_shas = {r["head_sha"] for r in runs if r["event"] == "pull_request" and r["head_sha"]}
     main = [r for r in runs if r["head_branch"] == "main" and r["event"] != "pull_request"]
     result["startup_failures"] = sum(r["conclusion"] == "startup_failure" for r in main)

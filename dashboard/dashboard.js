@@ -82,6 +82,8 @@ function draw(data) {
   $('owners').textContent = groups.get('owner').length;
   $('open-prs').textContent = data.cards.filter((c) => c.kind === 'pr' && c.stage !== 'shipped').length;
   $('shipped').textContent = groups.get('shipped').length;
+  const dispatches = data.humanDispatches72h;
+  $('dispatches').textContent = Number.isSafeInteger(dispatches) && dispatches >= 0 ? dispatches : 'Unknown';
   $('total').hidden = false;
   $('total').textContent = `${data.cards.length} ${data.cards.length === 1 ? 'item' : 'items'}`;
 
@@ -140,6 +142,7 @@ function updateState(failed) {
   setText($('notice'), message);
   if (!snapshot) {
     for (const id of ['owners', 'open-prs', 'shipped']) $(id).textContent = 'N/A';
+    $('dispatches').textContent = 'Unknown';
   }
 }
 

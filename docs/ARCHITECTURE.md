@@ -68,6 +68,9 @@ marker alone grants nothing.
 The [tick](https://github.com/kivarsha/changelog/issues/82) and
 [stall alert](https://github.com/kivarsha/changelog/issues/83) are pending.
 A missed canary must share the stall alert's single Decisions card per incident.
+The retro and dashboard still need tick observations for creation-to-merge
+lead time and the age of the oldest eligible item. An issue's last edit or
+a PR's green-to-merge time cannot establish either measurement.
 The [owner chose GitHub-only recovery](https://github.com/kivarsha/changelog/issues/84#issuecomment-7651497829).
 If both events and backup cron stop, no in-repository job can detect the wedge
 or send a card until GitHub starts another run.
@@ -75,7 +78,7 @@ or send a card until GitHub starts another run.
 ### Public dashboard
 
 `factory-dashboard.yml` rebuilds the [Pages dashboard](https://kivarsha.github.io/changelog/)
-from public issue and PR metadata on factory events, manual dispatch and a
+from public issue, PR and Actions metadata on factory events, manual dispatch and a
 backup schedule. It runs from `main`; upstream run artifacts and PR code never
 enter the build. The snapshot job screens `data.json` before upload. Only the
 deploy job can publish to Pages.
@@ -83,6 +86,11 @@ deploy job can publish to Pages.
 Each card represents one issue or one same-repository PR targeting `main`.
 The generator checks the author and title edits before including the title.
 The snapshot contains no identities, issue bodies, comments or logs.
+It counts human dispatches over the preceding 72 hours using factory
+`workflow_dispatch` runs. User credentials count even if a script used
+them. The count excludes the Actions bot; an unattributed dispatch or
+incomplete run history gives an unknown count. A manual rerun is not a
+new dispatch; it still disqualifies a canary that needed it to merge.
 
 Stage rules, first match wins:
 
@@ -244,12 +252,16 @@ in that case. Recovery still needs end-to-end test.
 
 ### Weekly retro
 
-Six daily Actions metrics. One numeric ledger comment per ISO week on
+Seven daily Actions metrics. One numeric ledger comment per ISO week on
 controls issue. Group runs by UTC creation day. Count startup failures on
-`main`, red push CI on `main`, and distinct PR heads with failed required
-jobs. Split observed PR and planner job durations by Linux/macOS (minutes,
-not billing). macOS queue wait: median minutes from job creation to start.
+`main`, red push CI on `main`, distinct PR heads with failed required
+jobs, and human dispatches of factory workflows. Split observed PR and
+planner job durations by Linux/macOS (minutes, not billing). macOS queue
+wait: median minutes from job creation to start.
 Missing observations stay unknown.
+The weekly digest totals dispatches for the final three UTC days of that
+week. Use the dashboard's rolling window to evaluate the gate at its
+snapshot time.
 
 First same-repo push `CI` completion on `main` at or after Monday 03:37 UTC
 can run retro. Monday cron backs it up. Both share one concurrency group.

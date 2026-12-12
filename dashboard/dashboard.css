@@ -32,7 +32,7 @@ a { color: inherit; }
 h1 { font-size: clamp(2.2rem, 3.8vw, 3.75rem); line-height: 1.12; letter-spacing: -.055em; font-weight: 620; }
 .intro p { color: #c7d9ce; margin-top: 9px; font-size: .95rem; }
 .routing { width: min(28%, 340px); }
-.metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-block: 22px 32px; }
+.metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin-block: 22px 32px; }
 .metric { background: #fff; padding: 16px 20px; border: 1px solid var(--line); border-radius: 10px; }
 .metric dt { gap: 8px; color: var(--muted); font-size: .85rem; font-weight: 570; }
 .metric svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
@@ -98,7 +98,7 @@ footer span:first-child { font-family: var(--mono); }
   .topline { min-height: 48px; }
   .hero { padding-block: 23px 26px; }
   .routing { display: none; }
-  .metrics { gap: 5px; margin-block: 15px 23px; }
+  .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; margin-block: 15px 23px; }
   .metric { padding: 10px 8px; }
   .metric dt { flex-wrap: wrap; gap: 2px; font-size: .75rem; line-height: 1.3; }
   .metric svg { display: none; }

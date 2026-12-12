@@ -55,7 +55,7 @@ def fixture():
     )
 
 
-def collect(groups=None):
+def collect(groups=None, dispatches=2):
     issues, pulls, merged = fixture() if groups is None else groups
 
     def respond(query, variables):
@@ -65,14 +65,18 @@ def collect(groups=None):
             repository["items"] = page(nodes)
         return {"repository": repository}
 
-    with patch.object(board, "graphql", side_effect=respond):
-        return board.snapshot(REPO, [OWNER["login"]], NOW)
+    with patch.object(board, "graphql", side_effect=respond), \
+            patch.object(board, "recent_human_dispatches", return_value=dispatches) as metric:
+        result = board.snapshot(REPO, [OWNER["login"]], NOW)
+        metric.assert_called_once_with(REPO, NOW)
+        return result
 
 
 class DashboardTests(unittest.TestCase):
     def test_synthetic_snapshot_stages_schema_and_missing_checks(self):
         result = collect()
-        self.assertEqual(set(result), {"updatedAt", "cards"})
+        self.assertEqual(set(result), {"updatedAt", "cards", "humanDispatches72h"})
+        self.assertEqual(result["humanDispatches72h"], 2)
         self.assertEqual(result["updatedAt"], TODAY)
         cards = {card["number"]: card for card in result["cards"]}
         self.assertEqual({n: c["stage"] for n, c in cards.items()},
@@ -85,6 +89,11 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(cards[105]["checks"]["ci-ios"], "pending")
         self.assertEqual(cards[108]["checks"], {"ci-core": "failing", "ci-ios": "unknown"})
         self.assertNotIn(OWNER["login"], json.dumps(result))
+
+    def test_incomplete_dispatch_evidence_preserves_board(self):
+        result = collect(dispatches=None)
+        self.assertTrue(result["cards"])
+        self.assertIsNone(result["humanDispatches72h"])
 
     def test_admission_precedes_text_publication(self):
         bot = {"__typename": "Bot", "login": "fixture-bot", "databaseId": 198982749}

@@ -56,10 +56,13 @@ def ledger(comments, day):
             raise ValueError("invalid metrics comment")
         records = json.loads(payload.removesuffix("\n-->"))
         for key, row in records.items():
-            if (week(date.fromisoformat(key)) != week(day) or set(row) != set(KEYS) or
+            if (week(date.fromisoformat(key)) != week(day) or
+                set(row) not in (set(KEYS), set(KEYS) - {"human_dispatches"}) or
+                (row.get("human_dispatches") is not None and type(row["human_dispatches"]) is not int) or
                 not all(v is None or (type(v) in (int, float) and math.isfinite(v) and v >= 0)
                         for v in row.values())):
                 raise ValueError("invalid metrics record")
+            row.setdefault("human_dispatches", None)
     return marker, comment, records
 
 
@@ -67,10 +70,15 @@ def record_metrics(repo, number, comments, days, *, missing_only=False):
     marker, comment, records = ledger(comments, days[0])
     for day in days:
         key = str(day)
-        if missing_only and key in records:
-            continue
         previous = records.get(key, {})
+        if missing_only and previous:
+            if previous["human_dispatches"] is None:
+                previous["human_dispatches"] = collect(repo, day)["human_dispatches"]
+            continue
         records[key] = {k: v if v is not None else previous.get(k) for k, v in collect(repo, day).items()}
+        # A recorded count covers a complete UTC day; later job-status refreshes do not revise it.
+        if previous.get("human_dispatches") is not None:
+            records[key]["human_dispatches"] = previous["human_dispatches"]
     save_comment(repo, number, comment,
                  marker + "\n" + json.dumps(records, sort_keys=True, allow_nan=False) + "\n-->")
     return records
@@ -136,6 +144,12 @@ def guardrail_reviews(repo, sunday):
 def weekly_stalls(repo, start, end):
     query = urlencode({"since": start.isoformat(), "per_page": 100})
     return stalled_changes(api(f"repos/{repo}/issues/comments?{query}", paginate=True), start, end)
+
+
+def dispatch_summary(records, sunday):
+    samples = [records.get(str(sunday - i * DAY), {}).get("human_dispatches") for i in range(3)]
+    count = sum(samples) if None not in samples else "unknown (incomplete evidence)"
+    return f"Human factory dispatches, {sunday - 2 * DAY} through {sunday} (UTC): {count}."
 
 
 def digest(repo, links, expiry, today, guardrails=None, stalled=()):
@@ -210,6 +224,7 @@ def main():
     stalled = weekly_stalls(repo, start, until)
     links = publish_proposals(repo, records, sunday, now)
     save_comment(repo, number, None, marker + "\n" + digest(repo, links, expiry, today, guardrails, stalled) +
+                 "\n\n" + dispatch_summary(records, sunday) +
                  "\n<!-- factory-queue:v1 " + json.dumps(queue, sort_keys=True, allow_nan=False) + " -->")
 
 
