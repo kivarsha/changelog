@@ -5,6 +5,10 @@ Public factory starts with CI-gated walking skeleton.
 CodeQL's default setup remains active. A separate Swift shadow workflow
 uses Xcode 26 and a manual app build with uploads disabled; verify extraction
 of both `App/` and `Packages/Core` before changing the default setup.
+On PRs, a read-only Linux gate uses the base branch's classifier to skip
+macOS only when the complete diff has no build inputs. Unknown paths or
+failed classification still run the shadow build. Main pushes and the
+weekly schedule always run it. See [#32](https://github.com/kivarsha/changelog/issues/32).
 
 ## App containers
 
