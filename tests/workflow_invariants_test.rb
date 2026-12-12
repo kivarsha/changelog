@@ -99,6 +99,24 @@ class WorkflowInvariantsTest < Minitest::Test
     assert_empty check(changed.sub("uses: actions/checkout@#{SHA}", "uses: actions/checkout@#{SHA}\n        with:\n          ref: main"))
   end
 
+  def test_watchdog_ci_completion_fallback_preserves_main_only_execution
+    path = ".github/workflows/factory-watchdog.yml"
+    text = File.read(File.join(__dir__, "..", path))
+    workflow = FactoryWorkflowInvariants.parse(text)
+    events = workflow.fetch("on", workflow[true])
+    assert_equal({ "workflows" => ["CI"], "types" => ["completed"] }, events.fetch("workflow_run"))
+    assert_equal ["*/30 * * * *", "17 4 * * *"], events.fetch("schedule").map { |schedule| schedule.fetch("cron") }
+    assert_equal({ "group" => "factory-watchdog", "cancel-in-progress" => false }, workflow.fetch("concurrency"))
+    job = workflow.fetch("jobs").fetch("watchdog")
+    assert_equal "github.ref == 'refs/heads/main'", job.fetch("if")
+    assert_equal false, job.fetch("steps").first.fetch("with").fetch("persist-credentials")
+    assert_empty write_check(text, "factory-watchdog")
+    refute_empty write_check(text.sub("ref: main", "ref: ${{ github.event.workflow_run.head_sha }}"), "factory-watchdog")
+    refute_empty write_check(text.sub("ref: main", "ref: main\n          repository: example/untrusted"), "factory-watchdog")
+    refute_empty write_check(text.sub(" && github.event_name != 'workflow_run'", ""), "factory-watchdog")
+    refute_empty write_check(text.sub("[CI]", "[Other]"), "factory-watchdog")
+  end
+
   def test_rejects_inherited_secrets
     refute_empty check(BASE.sub("ci-ios:\n", "ci-ios:\n    secrets: inherit\n"))
   end
