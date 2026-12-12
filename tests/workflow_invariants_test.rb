@@ -157,6 +157,59 @@ class WorkflowInvariantsTest < Minitest::Test
     refute_empty write_check(text.sub("[CI]", "[Other]"), "factory-watchdog")
   end
 
+  def test_pages_build_and_deploy_require_the_reviewed_workflow
+    path = FactoryWorkflowInvariants::DASHBOARD
+    text = File.read(File.join(__dir__, "..", path))
+    validate = ->(candidate, environments = ["factory"]) { FactoryWorkflowInvariants.validate(path, candidate, text, environments) }
+    assert_empty validate.call(text)
+    refute_empty validate.call(text, [])
+    {
+      "ref: main" => "ref: ${{ github.event.workflow_run.head_sha }}",
+      "permissions: {}" => "permissions: {}\ndefaults: {run: {shell: 'true {0}'}}",
+      "name: Guard final snapshot" => "name: Guard final snapshot\n        continue-on-error: true",
+      "< site/data.json" => "< clean.json",
+      "path: site/" => "path: ./",
+      "needs: build" => "needs: build\n    continue-on-error: true",
+      "id: deployment" => "run: echo unreviewed\n      - id: deployment",
+      "uses: actions/deploy-pages@" => "uses: other/deploy-pages@"
+    }.each do |old, replacement|
+      changed = text.sub(old) { replacement }
+      refute_equal text, changed
+      refute_empty validate.call(changed), old
+    end
+  end
+
+  def test_only_dashboard_deploy_may_request_pages_permissions_or_environment
+    path = ".github/workflows/other.yml"
+    template = BASE.sub("[push]", "[schedule]")
+    ["Pages: write", "contents: read\n    environment: GITHUB-PAGES"].each do |replacement|
+      errors = FactoryWorkflowInvariants.validate(path, template.sub("contents: read", replacement), nil, [])
+      assert_includes errors, "#{path}: Pages deployment is not allowlisted"
+    end
+  end
+
+  def test_dashboard_privacy_gate_fails_closed_without_printing_input
+    root = File.expand_path("..", __dir__)
+    workflow = FactoryWorkflowInvariants.parse(File.read(File.join(root, FactoryWorkflowInvariants::DASHBOARD)))
+    gate = workflow.fetch("jobs").fetch("build").fetch("steps").find { |step| step["name"] == "Guard final snapshot" }.fetch("run")
+    command, redirect = gate.split(" < ", 2)
+    assert_equal "site/data.json", redirect.strip
+    [
+      ['{"title":"Synthetic milestone"}', "synthetic-private", true],
+      ['{"title":"Synthetic\\u0020private"}', "synthetic-private", false],
+      ['{"title":"test\\u0040example.invalid"}', "synthetic-private", false],
+      [JSON.generate("title" => "ghp_" + "x" * 36), "synthetic-private", false],
+      ['{"title":"Synthetic milestone"}', "", false],
+      ["invalid json", "synthetic-private", false]
+    ].each do |data, denylist, allowed|
+      out, err, status = Open3.capture3({ "FACTORY_PRIVACY_DENYLIST" => denylist }, "bash", "-ec", command,
+        stdin_data: data, chdir: root)
+      assert_empty out
+      assert_equal allowed, status.success?
+      assert_equal allowed ? "" : "privacy check failed\n", err
+    end
+  end
+
   def test_rejects_inherited_secrets
     refute_empty check(BASE.sub("ci-ios:\n", "ci-ios:\n    secrets: inherit\n"))
   end

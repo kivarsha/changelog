@@ -67,6 +67,20 @@ Fine-grained token requirements are documented for
 [assignment](https://github.github.com/gh-aw/reference/copilot-cloud-agent/#authentication)
 and [inference](https://github.github.com/gh-aw/reference/auth/#copilot_github_token).
 
+## Open the factory dashboard
+
+The [factory dashboard](https://kivarsha.github.io/changelog/) shows work by
+stage. On a phone it uses a compact list. Tap an item to open it on GitHub.
+The timestamp tells you how recent the data is.
+
+To publish it for the first time, choose **Settings > Pages > Build and
+deployment > Source > GitHub Actions**. Under **Settings > Environments**,
+restrict `github-pages` to the `main` branch (no tags). Keep
+`FACTORY_PRIVACY_DENYLIST` in the protected `factory` environment.
+Run `factory-dashboard.yml` from `main` and wait for the deploy job.
+If the privacy check fails, the previous snapshot stays up. Investigate
+privately; never paste the title or denylist into a public issue.
+
 ## Answer a decision
 
 Open the pinned **Decisions** issue and react on the comment for your idea.
