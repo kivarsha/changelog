@@ -32,9 +32,10 @@ checks; branch protection still controls the merge. If minting fails, retry
 once. If neither attempt yields a token, skip the update and flag the run in
 the rolling watchdog issue. Never update with the Actions token.
 
-The separate `nudge` job runs on regular schedule or dispatch from `main`
+The separate `nudge` job runs on CI completion, regular schedule or dispatch from `main`
 when assignment is enabled. It uses the owner's assignment credential only
-in `factory-assign`. Recheck the open, same-repository Copilot PR and expected
+in `factory-assign` for the comment POST. Use the read-only workflow token for
+PR state and check runs. Recheck the open, same-repository Copilot PR and expected
 head before posting. Require a conflict or a failed required check and no
 active Copilot session. Send fixed text once per head, at most twice per PR.
 Report unresolved PRs at the limit without pinging the owner.

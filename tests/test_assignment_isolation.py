@@ -13,7 +13,7 @@ ASSIGNMENT_JOBS = {
     ("factory-assign.yml", "assign"): "300dc5a3a89371cfb689a93aa08eb192e7cb352adcec99515b3a5ff6514d762e",
     ("factory-dependabot.yml", "assign_major"): "25f80ad40feb7049cddd2c2afa0d172e84a283c79ac195da15858c2a946f9422",
     ("factory-canary.yml", "hashes"): "9edec7411754eefc25a28586061b2ae929c90853f4c893929c33ef4044a7c384",
-    ("factory-watchdog.yml", "nudge"): "af0fc20611f4f589c81097a9a6a0f82cb1f2e5f960d93838361d8ad16f6079c6",
+    ("factory-watchdog.yml", "nudge"): "ad8575874176feece9866c8984679e42ae49304510c671f58373a63b01af2fb2",
 }
 
 
@@ -74,13 +74,16 @@ class AssignmentIsolationTests(unittest.TestCase):
                 found.add(key)
                 self.assertIn(key, ASSIGNMENT_JOBS)
                 self.assertEqual(environment, "factory-assign")
-                self.assertEqual(job.get("permissions"), {})
+                self.assertEqual(job.get("permissions"), {"checks": "read", "pull-requests": "read"} if name == "nudge" else {})
                 self.assertEqual(job.get("runs-on"), "ubuntu-24.04")
                 self.assertEqual(len(job.get("steps", [])), 1)
                 step = job["steps"][0]
                 self.assertNotIn("uses", step)
                 self.assertIsInstance(step.get("run"), str)
                 binding = "ASSIGNMENT_CANARY" if name == "hashes" else "GH_TOKEN"
+                if name == "nudge":
+                    binding = "COMMENT_TOKEN"
+                    self.assertEqual(step["env"]["GH_TOKEN"], "${{ github.token }}")
                 self.assertEqual(step["env"][binding], "${{ secrets.GH_AW_AGENT_TOKEN }}")
                 self.assertTrue(reviewed_job(job, key), (path, name))
         self.assertEqual(found, set(ASSIGNMENT_JOBS))

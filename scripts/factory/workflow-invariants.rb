@@ -18,7 +18,7 @@ module FactoryWorkflowInvariants
     [".github/workflows/factory-assign.yml", "assign"] => "300dc5a3a89371cfb689a93aa08eb192e7cb352adcec99515b3a5ff6514d762e",
     [".github/workflows/factory-dependabot.yml", "assign_major"] => "25f80ad40feb7049cddd2c2afa0d172e84a283c79ac195da15858c2a946f9422",
     [".github/workflows/factory-canary.yml", "hashes"] => "9edec7411754eefc25a28586061b2ae929c90853f4c893929c33ef4044a7c384",
-    [".github/workflows/factory-watchdog.yml", "nudge"] => "af0fc20611f4f589c81097a9a6a0f82cb1f2e5f960d93838361d8ad16f6079c6"
+    [".github/workflows/factory-watchdog.yml", "nudge"] => "ad8575874176feece9866c8984679e42ae49304510c671f58373a63b01af2fb2"
   }.freeze
   TOKEN_ACTION = "actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc"
   UNTRUSTED_SOURCE = %r{

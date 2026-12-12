@@ -1,4 +1,3 @@
-import io
 import json
 import os
 from pathlib import Path
@@ -6,6 +5,7 @@ import subprocess
 import unittest
 from unittest.mock import patch
 
+from tests.test_assignment_isolation import load_workflow
 
 WORKFLOW = Path(__file__).resolve().parents[1] / ".github/workflows/factory-watchdog.yml"
 REPO = "owner/changelog"
@@ -35,16 +35,24 @@ def comment(sha, user=OWNER):
 class WatchdogNudgeTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.script = subprocess.check_output(
-            ["ruby", "-ryaml", "-e", 'puts YAML.safe_load_file(ARGV[0]).fetch("jobs").fetch("nudge")'
-             '.fetch("steps").first.fetch("run")', str(WORKFLOW)], text=True)
+        cls.workflow = load_workflow(WORKFLOW)
+        cls.job = cls.workflow["jobs"]["nudge"]
+        cls.script = cls.job["steps"][0]["run"]
+
+    def test_ci_completion_enables_only_main_nudges(self):
+        self.assertEqual(self.workflow["true"]["workflow_run"], {"workflows": ["CI"], "types": ["completed"]})
+        self.assertEqual(self.job["if"], "vars.FACTORY_ASSIGN_ENABLED == 'true' && github.ref == 'refs/heads/main' "
+                         "&& !inputs.probe_pr && ((github.event_name == 'schedule' && github.event.schedule == "
+                         "'*/30 * * * *') || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_run')")
 
     def execute(self, *, pr=PR, live=None, final=None, timeline=(), comments=(), principal=OWNER,
                 runs=(), broken_route=None):
         writes = []
         live_pulls = iter([live or pr, final or live or pr])
         responses = {
-            "user": principal, f"{ROOT}/pulls?state=open&base=main&per_page=100": [[pr]],
+            f"{ROOT}/pulls?state=open&base=main&per_page=100": [[pr]],
+            f"{ROOT}/commits/{SHA}/check-runs?filter=latest&per_page=100": [
+                {"check_runs": runs[:100]}, {"check_runs": runs[100:]}],
             f"{ROOT}/issues/7/timeline?per_page=100": [[], timeline],
             f"{ROOT}/issues/7/comments?per_page=100": [[], comments],
             f"{ROOT}/rules/branches/main": [[{"type": "required_status_checks", "parameters": {
@@ -55,26 +63,23 @@ class WatchdogNudgeTests(unittest.TestCase):
         def gh(args, **kwargs):
             cmd, api, path, *flags = args
             self.assertEqual((cmd, api), ("gh", "api"))
+            self.assertNotIn("COMMENT_TOKEN", kwargs["env"])
+            self.assertEqual(kwargs["env"]["GH_TOKEN"], "comment" if flags[:2] == ["--method", "POST"] else "read")
             if path == f"{ROOT}/issues/7/comments":
                 self.assertEqual(flags[:-1], ["--method", "POST", "-f"])
                 writes.append(flags[-1])
-                value = {}
+                value = {"user": principal}
             elif path == f"{ROOT}/pulls/7":
                 self.assertEqual(flags, [])
                 value = next(live_pulls)
             else:
-                self.assertEqual(flags, [] if path == "user" else ["--paginate", "--slurp"])
+                self.assertEqual(flags, ["--paginate", "--slurp"])
                 value = responses[path]
             return subprocess.CompletedProcess(args, int(path == broken_route), json.dumps(value), "")
 
-        def public_runs(url, timeout):
-            prefix, page = url.rsplit("=", 1)
-            self.assertEqual(prefix, f"https://api.github.com/{ROOT}/commits/{SHA}/check-runs?filter=latest&per_page=100&page")
-            end = int(page) * 100
-            return io.BytesIO(json.dumps({"check_runs": runs[end-100:end]}).encode())
-
-        with patch.dict(os.environ, {"GH_REPO": REPO, "ALLOWED_AUTHORS": '["owner"]'}), \
-             patch("subprocess.run", side_effect=gh), patch("urllib.request.urlopen", side_effect=public_runs):
+        with patch.dict(os.environ, {"GH_REPO": REPO, "ALLOWED_AUTHORS": '["owner"]', "OWNER_ID": "10",
+                                     "GH_TOKEN": "read", "COMMENT_TOKEN": "comment"}), \
+             patch("subprocess.run", side_effect=gh):
             exec(self.script, {})
         return writes
 
@@ -124,4 +129,4 @@ class WatchdogNudgeTests(unittest.TestCase):
         for comments in ([comment(SHA)], [old, comment("c" * 40)]):
             self.assertEqual(self.execute(comments=comments), [])
         with self.assertRaises(SystemExit):
-            self.execute(principal=OWNER | {"login": "other"})
+            self.execute(principal=OWNER | {"id": 11})
