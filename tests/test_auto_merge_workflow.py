@@ -15,8 +15,11 @@ ARM = f"pr merge 7 --repo kivarsha/changelog --auto --merge --match-head-commit 
 DISARM = "pr merge 7 --repo kivarsha/changelog --disable-auto"
 READY = "pr ready 7 --repo kivarsha/changelog"
 CLOSE = "pr close 7 --repo kivarsha/changelog --comment Closing this draft because Copilot marked the work blocked."
+DRAFT = "pr ready 7 --repo kivarsha/changelog --undo"
 LINK = {"number": 9, "repository": {"owner": {"login": "kivarsha"}, "name": "changelog"}}
 NOTICE = "Copilot reported blocked work in #7. The issue stays open for manual review."
+KEPT = "Keeping this draft open because it contains changes beyond toolchain pins. The blocker needs manual review."
+PR_NOTICE = f"api --method POST repos/kivarsha/changelog/issues/7/comments -f body={KEPT} --silent"
 LEGACY = {"enabled_by": {"login": "github-actions[bot]"}}
 WORK = [
     {"event": event, "created_at": f"2026-01-01T00:0{i}:00Z", "performed_via_github_app": {"id": 1143301}}
@@ -51,7 +54,8 @@ class AutoMergeWorkflowTests(unittest.TestCase):
         after_ready=None, required=("ci-core", "ci-ios"), after_disarm=None, sweep=(7,), ready_timeline=None,
         pins=(), merge_state="CLEAN", after_arm=None, fail_api="", writer="", ready_runs=None, extra_rules=(),
         ready_rules=None, second_runs=None, second_pull=None,
-        links=(), issue=None, issue_comments=(), parked_label_exists=True,
+        links=(), issue=None, issue_comments=(), parked_label_exists=True, file_pages=((),), pr_comments=(),
+        after_files=None,
     ):
         if event_name == "workflow_run" and (
             run_workflow not in self.workflow_run["workflows"] or "completed" not in self.workflow_run["types"]
@@ -75,10 +79,13 @@ class AutoMergeWorkflowTests(unittest.TestCase):
                 "after-arm": after_arm or pull | {"state": "closed"},
                 "links": {"closingIssuesReferences": links},
                 "issue": issue or {"state": "open", "labels": []}, "issue-comments": [issue_comments],
+                "files": file_pages, "pr-comments": [pr_comments],
             }.items():
                 (root / name).write_text(json.dumps(value))
             if after_checks is not None:
                 (root / "after-checks").write_text(json.dumps(after_checks))
+            if after_files is not None:
+                (root / "after-files").write_text(json.dumps(after_files))
             if ready_timeline is not None:
                 (root / "ready-timeline").write_text(json.dumps([ready_timeline]))
             if ready_runs is not None:
@@ -111,7 +118,10 @@ class AutoMergeWorkflowTests(unittest.TestCase):
                 "*) [ \"$PARKED_LABEL_EXISTS\" = true ] ;; esac ;;\n"
                 "      *\"pulls?state=open&base=main&per_page=100\"*) printf '%s\\n' \"$SWEEP\" ;;\n"
                 "      *\"issues/\"*\"/timeline?per_page=100\") cat timeline ;;\n"
+                "      *\"issues/7/comments\"*) [ \"$GH_TOKEN\" = workflow-token ] || exit 1; "
+                "case \"$*\" in *\"--method POST\"*) printf '%s\\n' \"$*\" >> calls ;; *) cat pr-comments ;; esac ;;\n"
                 "      *\"pulls/\"*\"/comments?per_page=100\") cat inline ;;\n"
+                "      *\"pulls/7/files?per_page=100\") [ ! -f after-files ] || mv after-files pull.json; cat files ;;\n"
                 "      *\"rules/branches/main\") cat rules ;;\n"
                 "      'api apps/github-actions --jq .id') echo 15368 ;;\n"
                 f"      *\"commits/{SHA}/check-runs?filter=latest&per_page=100\"|"
@@ -165,7 +175,7 @@ class AutoMergeWorkflowTests(unittest.TestCase):
             "state": "open", "base": {"ref": "main", "sha": BASE}, "head": {
                 "sha": SHA, "repo": {"full_name": "kivarsha/changelog"},
             },
-            "draft": False, "labels": [],
+            "draft": False, "labels": [], "changed_files": 0,
             "user": {"login": "kivarsha", "type": "User", "id": 1},
             "auto_merge": None,
         }
@@ -299,6 +309,40 @@ class AutoMergeWorkflowTests(unittest.TestCase):
                 self.assertEqual(self.execute(pull, event_name="schedule", **options), (0, [CLOSE]))
         self.assertEqual(self.execute(pull, links=[LINK], issue_comments=[{"user": {"id": 41898282}, "body": NOTICE}],
                                       issue={"state": "open", "labels": [{"name": "factory:parked"}]}), (0, [CLOSE]))
+
+    def test_blocked_draft_with_only_toolchain_pin_closes(self):
+        pull = self.eligible_pull(draft=True, title="Blocked: storage", assignees=[{"id": 198982749}],
+                                  changed_files=1)
+        self.assertEqual(self.execute(pull, file_pages=[[{"filename": ".swift-version", "status": "added"}]]),
+                         (0, [CLOSE]))
+
+    def test_blocked_pr_with_real_work_parks_and_keeps_draft(self):
+        pull = self.eligible_pull(draft=True, title="Blocked: storage", assignees=[{"id": 198982749}],
+                                  changed_files=2)
+        files = [[{"filename": ".swift-version", "status": "modified"}],
+                 [{"filename": "App/Feature.swift", "status": "removed"}]]
+        parked = ["api --method POST repos/kivarsha/changelog/issues/9/labels -f labels[]=factory:parked --silent",
+                  f"api --method POST repos/kivarsha/changelog/issues/9/comments -f body={NOTICE} --silent"]
+        self.assertEqual(self.execute(pull, file_pages=files, links=[LINK]), (0, parked + [PR_NOTICE]))
+        self.assertEqual(self.execute(pull | {"draft": False}, file_pages=files, links=[LINK]),
+                         (0, [DRAFT] + parked + [PR_NOTICE]))
+        renamed = [[{"filename": ".swift-version", "previous_filename": "App/Feature.swift", "status": "renamed"}]]
+        self.assertEqual(self.execute(pull | {"changed_files": 1}, file_pages=renamed), (0, [PR_NOTICE]))
+        self.assertEqual(self.execute(pull, file_pages=files,
+                                      pr_comments=[{"user": {"id": 41898282}, "body": KEPT}]), (0, []))
+
+    def test_blocked_draft_with_unverified_diff_never_closes(self):
+        pull = self.eligible_pull(draft=True, title="Blocked: storage", assignees=[{"id": 198982749}],
+                                  changed_files=2)
+        for options in ({"file_pages": [[{"filename": ".swift-version", "status": "added"}]]},
+                        {"fail_api": "/files?"}):
+            with self.subTest(options=options):
+                self.assertEqual(self.execute(pull, links=[LINK], **options), (0, []))
+
+    def test_blocked_draft_with_stale_diff_never_closes(self):
+        pull = self.eligible_pull(draft=True, title="Blocked: storage", assignees=[{"id": 198982749}])
+        updated = pull | {"head": pull["head"] | {"sha": OTHER_SHA}, "changed_files": 1}
+        self.assertEqual(self.execute(pull, links=[LINK], after_files=updated), (0, []))
 
     def test_blocked_closure_respects_author_scope_and_halt(self):
         pull = self.eligible_pull(draft=True, title="Blocked: storage", assignees=[{"id": 198982749}])

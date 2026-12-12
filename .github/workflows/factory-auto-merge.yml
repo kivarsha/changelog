@@ -72,7 +72,7 @@ jobs:
             return 1
           }
 
-          # Readiness, merge, and blocked closure share the live PR identity checks.
+          # Readiness, merge, and blocked handling share the live PR identity checks.
           eligible() {
             jq -e --arg action "$1" --arg sha "$checked_sha" --arg repo "$GH_REPO" \
               --argjson allowed "$ALLOWED_AUTHORS" '
@@ -84,8 +84,8 @@ jobs:
               .state == "open" and .base.ref == "main" and
               .head.repo.full_name == $repo and .head.sha == $sha and
               ($labels | index("factory:halt") == null) and
-              (if $action == "close" then
-                 .draft == true and $blocked
+              (if $action == "blocked" then
+                 $blocked
                else
                  ($labels | index("factory:parked") == null and
                   index("needs:decision") == null and index("factory:rejected") == null) and
@@ -106,8 +106,17 @@ jobs:
             GH_TOKEN="$ISSUE_TOKEN" gh "$@"
           }
 
-          close_blocked_draft() {
-            local links issue path live notice comments
+          comment_once() {
+            local path="$1" notice="$2" comments
+            comments="$(issue_gh api --paginate --slurp "$path/comments?per_page=100")"
+            if ! jq -e --arg notice "$notice" 'any(.[][]; .user.id == 41898282 and .body == $notice)' \
+              <<<"$comments" >/dev/null; then
+              issue_gh api --method POST "$path/comments" -f "body=$notice" --silent
+            fi
+          }
+
+          park_blocked_issue() {
+            local links issue path live
             links="$(gh pr view "$number" --repo "$GH_REPO" --json closingIssuesReferences)"
             issue="$(jq -r --arg repo "$GH_REPO" '
               [.closingIssuesReferences[] |
@@ -126,18 +135,53 @@ jobs:
                     issue_gh api "repos/$GH_REPO/labels/factory%3Aparked" --silent
                   issue_gh api --method POST "$path/labels" -f 'labels[]=factory:parked' --silent
                 fi
-                notice="Copilot reported blocked work in #$number. The issue stays open for manual review."
-                comments="$(issue_gh api --paginate --slurp "$path/comments?per_page=100")"
-                if ! jq -e --arg notice "$notice" 'any(.[][]; .user.id == 41898282 and .body == $notice)' \
-                  <<<"$comments" >/dev/null; then
-                  issue_gh api --method POST "$path/comments" -f "body=$notice" --silent
-                fi
+                comment_once "$path" "Copilot reported blocked work in #$number. The issue stays open for manual review."
               fi
             else
               echo "::warning::Blocked PR #$number has no unambiguous linked issue in this repository."
             fi
-            gh pr close "$number" --repo "$GH_REPO" \
-              --comment "Closing this draft because Copilot marked the work blocked."
+          }
+
+          same_blocked_revision() {
+            refresh_pull && eligible blocked <<<"$pull" &&
+              jq -e --arg base "$checked_base" --argjson count "$1" '
+                .base.sha == $base and .changed_files == $count and .auto_merge == null' <<<"$pull" >/dev/null
+          }
+
+          reconcile_blocked() {
+            local count kind
+            count="$(jq -r '.changed_files' <<<"$pull")"
+            if ! [[ "$count" =~ ^[0-9]+$ && "$checked_base" =~ ^[0-9a-f]{40}$ ]] ||
+              ! kind="$(gh api --paginate --slurp "repos/$GH_REPO/pulls/$number/files?per_page=100" |
+                jq -er --argjson count "$count" '
+                  def path: type == "string" and length > 0;
+                  def pin: . == ".swift-version" or . == ".xcode-version" or . == ".tool-versions";
+                  select(type == "array" and length > 0 and all(.[]; type == "array")) |
+                  add |
+                  select(length == $count and (map(.filename) | unique | length) == $count and
+                    all(.[]; (.filename | path) and
+                      (if .status == "renamed" or .status == "copied" then (.previous_filename | path)
+                       else .status == "added" or .status == "modified" or .status == "removed" or .status == "changed"
+                       end))) |
+                  if all(.[]; (.filename | pin) and ((.previous_filename // .filename) | pin))
+                  then "placeholder" else "real" end')"; then
+              echo "::warning::Keeping blocked PR #$number open: could not verify its complete diff."
+              return
+            fi
+            same_blocked_revision "$count" || return 0
+            if [ "$kind" = real ]; then
+              if jq -e '.draft == false' <<<"$pull" >/dev/null; then
+                gh pr ready "$number" --repo "$GH_REPO" --undo
+              fi
+              park_blocked_issue
+              comment_once "repos/$GH_REPO/issues/$number" \
+                "Keeping this draft open because it contains changes beyond toolchain pins. The blocker needs manual review."
+            elif jq -e '.draft == true' <<<"$pull" >/dev/null; then
+              park_blocked_issue
+              same_blocked_revision "$count" && jq -e '.draft == true' <<<"$pull" >/dev/null || return 0
+              gh pr close "$number" --repo "$GH_REPO" \
+                --comment "Closing this draft because Copilot marked the work blocked."
+            fi
           }
 
           completed_session() {
@@ -275,9 +319,9 @@ jobs:
             checked_sha="$(jq -r '.head.sha' <<<"$pull")"
             checked_base="$(jq -r '.base.sha' <<<"$pull")"
             [[ "$checked_sha" =~ ^[0-9a-f]{40}$ ]]
-            if eligible close <<<"$pull"; then
+            if eligible blocked <<<"$pull"; then
               if jq -e '.auto_merge != null' <<<"$pull" >/dev/null; then merge_or_closed --disable-auto; fi
-              if [ -z "$current" ]; then close_blocked_draft; fi
+              if [ -z "$current" ]; then reconcile_blocked; fi
               continue
             fi
             if [ "$EVENT_NAME" = workflow_run ] && [ "$RUN_SHA" = "$checked_sha" ] &&

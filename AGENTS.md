@@ -37,7 +37,10 @@ publish personal information, secrets or private fixtures.
 Docs touched → caveman full + update stale statements.
 Owner-facing prose uses `humanizer`.
 
-Accepted ADRs bind. Conflict? Stop. File issue labeled `needs:decision`.
+Accepted ADRs bind. `decision:made` plus a factory bot `Recorded your choice: X`
+receipt authorizes the changes choice X covers. Amend conflicting ADRs in the
+same PR. Cite the decision receipt in each amended ADR. Conflict outside the
+recorded choice or no receipt? Stop that work. File issue labeled `needs:decision`.
 Code defines current behavior. Flag discrepancies. Fix docs.
 Record consequential decisions in existing minimal ADR format.
 
@@ -48,10 +51,11 @@ guard may set it on a verified privacy hit. Ping @kivarsha privately on that
 path. Report only `privacy check failed`; never quote the match. Leave existing
 halts for owner review.
 
-Blocked Copilot work: keep PR draft. Prefix title with `Blocked:`.
-State blocker in body. Keep one linked issue in this repository.
-Do not commit placeholder changes. Controller closes draft and parks
-linked open issue for manual review. No automatic resume condition.
+Ship useful partial work in a scoped PR. List blockers and follow-ups.
+Use `Blocked:` only when no useful change is possible. Keep draft, state
+blocker in body, link one issue in this repository. Do not commit placeholders.
+Controller parks linked issue for manual review. Closes only placeholder
+drafts. Keeps real changes open as a draft. No automatic resume condition.
 
 Defer open issue: factory bot adds `factory:parked`. Create label if missing.
 Auto-resume: post one unedited bot comment after labeling:
