@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime, timezone
 import json
 import unittest
 from unittest.mock import patch
@@ -65,8 +65,32 @@ class MetricsTests(unittest.TestCase):
         result, requested = self.collect(runs, jobs)
         self.assertEqual(result, {"startup_failures": 1, "red_main": 1, "red_rounds": 1,
                                   "linux_actions_min": 10, "macos_actions_min": 2.5,
-                                  "macos_queue_wait_min": 5})
+                                  "macos_queue_wait_min": 5, "human_dispatches": 0})
         self.assertCountEqual(requested, jobs)
+
+    def test_counts_only_original_factory_dispatch_by_user(self):
+        manual = run(1, "factory-watchdog.yml", "workflow_dispatch", conclusion="failure")
+        human = {"id": 51, "type": "User"}
+        actions = {"id": metrics.watchdog.BOT_ID, "type": "Bot"}
+        rows = [manual | {"actor": human, "triggering_actor": actions},
+                manual | {"id": 2, "actor": actions, "triggering_actor": human},
+                run(3, "release.yml", "workflow_dispatch"), run(4, "factory-watchdog.yml", "schedule")]
+        result, _ = self.collect(rows, {})
+        self.assertEqual(result["human_dispatches"], 1)
+        for actor in (None, {}, {"type": "User"}, {"id": 52, "type": "Bot"}, {"id": 53, "type": "App"}):
+            with self.subTest(actor=actor):
+                result, _ = self.collect(rows + [manual | {"id": 5, "actor": actor}], {})
+                self.assertIsNone(result["human_dispatches"])
+
+    def test_dashboard_window_includes_only_preceding_72_hours(self):
+        end = datetime(2026, 12, 10, 12, 30, 45, 600, timezone.utc)
+        with patch.object(metrics, "_page", side_effect=[(0, []), (1, []), RuntimeError()]) as page:
+            self.assertEqual(metrics.recent_human_dispatches(REPO, end), 0)
+            self.assertIsNone(metrics.recent_human_dispatches(REPO, end))
+            self.assertIsNone(metrics.recent_human_dispatches(REPO, end))
+        query = parse_qs(urlsplit(page.call_args.args[0]).query)
+        self.assertEqual(query, {"created": ["2026-12-07T12:30:45Z..2026-12-10T12:30:44Z"],
+                                 "event": ["workflow_dispatch"]})
 
     def test_missing_data_does_not_become_zero(self):
         runs = [run(1, "ci-ios.yml", "pull_request"), run(2, "ci-ios.yml")]
@@ -92,14 +116,21 @@ class MetricsTests(unittest.TestCase):
         self.assertEqual(requested, [101, 101])
 
     def test_capped_day_splits_without_boundary_overlap(self):
-        pages = [(1000, []), (1, [run(1, "factory-assign.yml", branch="main", conclusion="startup_failure")]),
-                 (1, [run(2, "ci.yml", branch="main")])]
+        first = [run(i, "ci.yml", branch="main") for i in range(1, 501)]
+        last = [run(i, "factory-assign.yml", branch="main") for i in range(501, 1001)]
+        last[-1]["conclusion"] = "startup_failure"
+        pages = [(1000, last[-100:])] + [(500, half[i:i+100]) for half in (first, last) for i in range(0, 500, 100)]
         with patch.object(metrics, "_page", side_effect=pages) as fetch:
             result = metrics.collect(REPO, DAY)
         windows = [parse_qs(urlsplit(call.args[0]).query)["created"][0] for call in fetch.call_args_list]
-        self.assertEqual(windows[1:], ["2026-12-10T00:00:00Z..2026-12-10T11:59:59Z",
-                                       "2026-12-10T12:00:00Z..2026-12-10T23:59:59Z"])
+        self.assertEqual(windows[1:], ["2026-12-10T00:00:00Z..2026-12-10T11:59:59Z"] * 5 +
+                                      ["2026-12-10T12:00:00Z..2026-12-10T23:59:59Z"] * 5)
         self.assertEqual((result["startup_failures"], result["red_main"]), (1, None))
+        # Same total after splitting, but a dispatch seen on the first page disappeared.
+        missing = last[-99:] + [run(1001, "factory-watchdog.yml", "workflow_dispatch")]
+        children = [(500, half[i:i+100]) for half in (first, last) for i in range(0, 500, 100)]
+        with patch.object(metrics, "_page", side_effect=[(1000, missing), *children]):
+            self.assertIsNone(metrics.collect(REPO, DAY)["human_dispatches"])
 
     def test_red_main_requires_both_paths_for_every_observed_push_sha(self):
         runs = [run(1, "ci.yml", branch="main"), run(2, "ci-ios.yml", branch="main")]
@@ -112,9 +143,10 @@ class MetricsTests(unittest.TestCase):
                 self.assertIsNone(result["red_main"])
 
     def test_incomplete_listing_never_publishes_partial_totals(self):
-        with patch.object(metrics, "_page", return_value=(2, [run(1, "ci.yml")])):
-            result = metrics.collect(REPO, DAY)
-        self.assertTrue(all(value is None for value in result.values()))
+        for pages in ([(2, [run(1, "ci.yml")])], [(1000, []), (0, []), (0, [])]):
+            with self.subTest(pages=pages), patch.object(metrics, "_page", side_effect=pages):
+                result = metrics.collect(REPO, DAY)
+                self.assertTrue(all(value is None for value in result.values()))
 
     def test_scheduled_managed_jobs_contribute_queue_only(self):
         runs = [run(1, "copilot-setup-steps.yml"), run(2, "ci-ios.yml"),
