@@ -104,7 +104,7 @@ def parse_plan(raw: str) -> Plan:
             raise InvalidPlan("invalid plan")
         if any("@" in value or "\n" in value or "\r" in value for value in (question, *options, recommendation)):
             raise InvalidPlan("invalid plan")
-        if len(" ".join((question, "@kivarsha", *options, recommendation)).split()) + len(options) + 13 > 60:
+        if len(" ".join((question, *options, recommendation)).split()) + 2 * len(options) + 18 > 60:
             raise InvalidPlan("invalid plan")
     elif question or options or recommendation:
         raise InvalidPlan("invalid plan")

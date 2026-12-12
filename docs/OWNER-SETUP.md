@@ -64,6 +64,14 @@ Fine-grained token requirements are documented for
 [assignment](https://github.github.com/gh-aw/reference/copilot-cloud-agent/#authentication)
 and [inference](https://github.github.com/gh-aw/reference/auth/#copilot_github_token).
 
+For a new decision brief, react 👍 for the recommendation, 🚀 for A, 🎉 for B,
+❤️ for C, 👎 to hold or 😕 to ask a question. Your latest reaction is used;
+if two reactions have the same timestamp, the factory asks you to resolve it.
+Comment when you need more information. Existing `/decide A`, `/decide B`,
+`/decide C` and `/approve` commands still work. Scheduled polling runs every
+five minutes, but GitHub may delay it.
+If Copilot is already assigned, a later reaction does not stop its session.
+
 ## Later hardening
 
 1. Keep interaction limits at collaborators only and renew before expiration.

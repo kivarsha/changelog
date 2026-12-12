@@ -1,7 +1,9 @@
 name: Factory decision follow-up
 on:
   schedule:
-    - cron: '41 * * * *'
+    - cron: '*/5 * * * *'
+  issue_comment: # zizmor: ignore[dangerous-triggers] live decision state is checked
+    types: [created]
   workflow_dispatch:
 
 permissions: {}
@@ -12,10 +14,14 @@ concurrency:
 
 jobs:
   remind:
-    if: github.ref == 'refs/heads/main'
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name != 'issue_comment' ||
+       (github.event.comment.user.login == 'kivarsha' && !github.event.issue.pull_request))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
+      actions: write
       contents: read
       issues: write
     steps:
@@ -23,9 +29,10 @@ jobs:
         with:
           ref: main
           persist-credentials: false
-      - name: Remind once after 48 hours
+      - name: Reconcile reactions and remind once after 48 hours
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           FACTORY_ALLOWED_AUTHORS: ${{ vars.FACTORY_ALLOWED_AUTHORS || '["kivarsha"]' }}
-        run: python3 -m scripts.factory.decisions remind
+          FACTORY_ASSIGN_ENABLED: ${{ vars.FACTORY_ASSIGN_ENABLED }}
+        run: python3 -m scripts.factory.decisions reconcile
