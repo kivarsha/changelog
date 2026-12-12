@@ -1,0 +1,37 @@
+name: Guardrail change reports
+on:
+  push:
+    branches: [main]
+  workflow_run: # zizmor: ignore[dangerous-triggers]
+    workflows: [CI, CI iOS]
+    types: [completed]
+  schedule:
+    - cron: '21 */6 * * *'
+  workflow_dispatch:
+
+permissions: {}
+concurrency:
+  group: guardrail-report-${{ github.event.workflow_run.head_repository.id || 'main' }}-${{ github.event.workflow_run.head_branch || 'reconcile' }}
+  cancel-in-progress: false
+
+jobs:
+  report:
+    if: >-
+      github.ref == 'refs/heads/main' && (github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.head_repository.full_name == github.repository &&
+      contains(fromJSON('["failure","timed_out","action_required"]'), github.event.workflow_run.conclusion)))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: main
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          FACTORY_ALLOWED_AUTHORS: ${{ vars.FACTORY_ALLOWED_AUTHORS || '["kivarsha"]' }}
+        run: python3 -I -c 'import runpy, sys; sys.path.append("scripts"); runpy.run_module("factory.guardrail_report", run_name="__main__")'
