@@ -18,6 +18,7 @@ REPORT_MARKER = "<!-- factory-watchdog:report:v1 -->"
 STATE_MARKER = "<!-- factory-watchdog:state:v1 "
 PROBE_MARKER = "<!-- factory-watchdog:probe:v1 -->"
 REQUIRED_CHECKS = {"ci-core", "ci-ios"}
+WORKFLOW_RUNS = "actions/workflows/factory-watchdog.yml/runs"
 
 
 class GitHubOperationError(RuntimeError):
@@ -390,6 +391,41 @@ def probe_copilot(repo, value):
     metric("copilot_probe", number)
 
 
+def check_schedule_health(repo, event, now):
+    if event == "schedule":
+        return
+    since = quote((now - timedelta(days=1)).isoformat(), safe="")
+    runs = api(f"repos/{repo}/{WORKFLOW_RUNS}?event=schedule&created=%3E%3D{since}&per_page=1")
+    if runs["total_count"] == 0:
+        print("::warning::No scheduled watchdog run seen in the last 24 hours.")
+        metric("schedule_missing_24h")
+
+
+def reconciled_recently(repo, now):
+    cooldown = timedelta(minutes=25)
+    runs = f"repos/{repo}/{WORKFLOW_RUNS}?branch=main&status=completed"
+    for candidate in action_pages(runs, "workflow_runs"):
+        if age(now, candidate["updated_at"]) >= cooldown:
+            continue
+        jobs = api(f"repos/{repo}/actions/runs/{candidate['id']}/attempts/{candidate['run_attempt']}/jobs")
+        # Reconciliation can succeed even if the separate branch updater fails.
+        if any(step["name"] == "Reconcile stalled work" and step["conclusion"] == "success"
+               and age(now, step["completed_at"]) < cooldown
+               for job in jobs["jobs"] if job["name"] == "watchdog" for step in (job["steps"] or [])):
+            return True
+    return False
+
+
+def check_history():
+    repo = os.environ["GH_REPO"]
+    now = datetime.now(timezone.utc)
+    check_schedule_health(repo, os.environ["GITHUB_EVENT_NAME"], now)
+    maintenance = os.environ.get("FACTORY_PROBE_PR") or os.environ.get("FACTORY_CHECK_PARKED") == "true"
+    should_run = maintenance or not reconciled_recently(repo, now)
+    with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+        output.write(f"run={str(bool(should_run)).lower()}\n")
+
+
 def main(*, update_only=False):
     repo = os.environ["GH_REPO"]
     probe = os.environ.get("FACTORY_PROBE_PR", "")
@@ -435,9 +471,13 @@ def main(*, update_only=False):
 
 if __name__ == "__main__":
     try:
-        if sys.argv[1:] not in ([], ["--update-behind"]):
+        args = sys.argv[1:]
+        if args == ["--check-history"]:
+            check_history()
+        elif args in ([], ["--update-behind"]):
+            main(update_only=bool(args))
+        else:
             raise ValueError("invalid watchdog arguments")
-        main(update_only=bool(sys.argv[1:]))
     except (KeyError, OSError, TypeError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
         print(f"Watchdog failed: {error_description(error)}", file=sys.stderr)
         sys.exit(1)

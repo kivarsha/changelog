@@ -3,7 +3,7 @@ import json
 import os
 import subprocess
 import unittest
-from unittest.mock import patch
+from unittest.mock import mock_open, patch
 
 from scripts.factory import parking, watchdog
 from tests.test_assignment_isolation import WORKFLOWS, load_workflow
@@ -27,10 +27,70 @@ def pull(**overrides):
 
 
 class WatchdogTests(unittest.TestCase):
+    def test_schedule_health_warns_when_no_run_seen_in_24_hours(self):
+        for event, total in (("schedule", 0), ("workflow_run", 1), ("workflow_run", 0)):
+            with self.subTest(event=event, total=total), \
+                 patch.object(watchdog, "api", return_value={"total_count": total}) as api, \
+                 patch.object(watchdog, "metric") as metric, patch("builtins.print") as output:
+                watchdog.check_schedule_health("kivarsha/changelog", event, NOW)
+                if event == "schedule":
+                    api.assert_not_called()
+                else:
+                    self.assertIn("event=schedule&created=%3E%3D2026-12-10", api.call_args.args[0])
+                if event != "schedule" and not total:
+                    metric.assert_called_once_with("schedule_missing_24h")
+                    output.assert_called_once()
+                else:
+                    metric.assert_not_called()
+                    output.assert_not_called()
+
+    def test_cooldown_uses_successful_reconciliation_not_skips_or_parked_sweeps(self):
+        def result(step, conclusion, minutes):
+            return {"name": step, "conclusion": conclusion,
+                    "completed_at": (NOW - timedelta(minutes=minutes)).isoformat()}
+
+        runs = {"workflow_runs": [
+            {"id": 2, "run_attempt": 1, "updated_at": NOW.isoformat()},
+            {"id": 1, "run_attempt": 2, "updated_at": NOW.isoformat(), "conclusion": "failure"},
+        ]}
+        skipped = {"jobs": [{"name": "watchdog", "steps": [result("Reconcile stalled work", "skipped", 1),
+                                       result("Run watchdog maintenance", "success", 1)]}]}
+        for minutes, recent in ((24, True), (25, False)):
+            with self.subTest(minutes=minutes), patch.object(
+                watchdog, "api", side_effect=[runs, skipped, {"jobs": [{"name": "watchdog", "steps": [
+                    result("Reconcile stalled work", "success", minutes),
+                ]}]}],
+            ) as api:
+                self.assertEqual(watchdog.reconciled_recently("kivarsha/changelog", NOW), recent)
+                self.assertIn("branch=main&status=completed", api.call_args_list[0].args[0])
+                self.assertTrue(api.call_args.args[0].endswith("/runs/1/attempts/2/jobs"))
+
+    def test_fallback_is_eligible_without_any_prior_runs(self):
+        with patch.object(watchdog, "api", side_effect=[{"total_count": 0}, {"workflow_runs": []}]), \
+             patch.dict(os.environ, {"GH_REPO": "kivarsha/changelog",
+                                     "GITHUB_EVENT_NAME": "workflow_run",
+                                     "GITHUB_OUTPUT": "/unused"}, clear=True), \
+             patch("builtins.open", mock_open()) as output, patch("builtins.print"):
+            watchdog.check_history()
+            output().write.assert_called_once_with("run=true\n")
+
+    def test_history_gate_preserves_daily_sweep_and_owner_probe(self):
+        for extra, expected in (({}, "false"), ({"FACTORY_CHECK_PARKED": "true"}, "true"),
+                                ({"FACTORY_PROBE_PR": "7"}, "true")):
+            with self.subTest(extra=extra), patch.dict(os.environ, {
+                "GH_REPO": "kivarsha/changelog", "GITHUB_EVENT_NAME": "workflow_run",
+                "GITHUB_OUTPUT": "/unused",
+            } | extra, clear=True), patch.object(watchdog, "check_schedule_health"), \
+                 patch.object(watchdog, "reconciled_recently", return_value=True) as recent, \
+                 patch("builtins.open", mock_open()) as output:
+                watchdog.check_history()
+                self.assertEqual(recent.called, not extra)
+                output().write.assert_called_once_with(f"run={expected}\n")
+
     def test_check_permissions_cover_required_status_inspection(self):
         permissions = load_workflow(WORKFLOWS / "factory-watchdog.yml")["jobs"]["watchdog"]["permissions"]
-        self.assertEqual(permissions["checks"], "read")
-        self.assertEqual(permissions["statuses"], "read")
+        self.assertEqual(permissions, {"actions": "write", "checks": "read", "contents": "read",
+                                       "issues": "write", "pull-requests": "read", "statuses": "read"})
 
     def test_api_failure_reports_only_endpoint_and_http_status(self):
         result = subprocess.CompletedProcess([], 1, "", "secret response body (HTTP 403)")
