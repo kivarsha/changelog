@@ -37,7 +37,7 @@ class AutoMergeWorkflowTests(unittest.TestCase):
         self, pull, *, run_sha=SHA, conclusion="success", event_name="workflow_run",
         event_pull_requests=None, associated_prs=None, failed_merge_state=None, using_app=True,
         verified=False, timeline=WORK, inline=(), checks=CHECKS, runs=RUNS, after_checks=None,
-        after_ready=None, required=("ci-core", "ci-ios"), after_disarm=None, sweep=(7,),
+        after_ready=None, required=("ci-core", "ci-ios"), after_disarm=None, sweep=(7,), ready_timeline=None,
     ):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -54,6 +54,8 @@ class AutoMergeWorkflowTests(unittest.TestCase):
                 (root / name).write_text(json.dumps(value))
             if after_checks is not None:
                 (root / "after-checks").write_text(json.dumps(after_checks))
+            if ready_timeline is not None:
+                (root / "ready-timeline").write_text(json.dumps([ready_timeline]))
             event = {}
             if event_name == "workflow_run":
                 event["workflow_run"] = {
@@ -83,7 +85,8 @@ class AutoMergeWorkflowTests(unittest.TestCase):
                 "  pr) shift; if [ \"$1\" = checks ]; then [ ! -f after-checks ] || mv after-checks pull.json; "
                 "cat checks; exit 0; fi; printf 'pr %s\\n' \"$*\" >> calls; "
                 "if [ \"$FAIL_MERGE\" = true ]; then touch failed; exit 1; fi; "
-                "case \"$*\" in ready*) touch ready ;; *--disable-auto) touch \"disarmed-$2\" ;; esac ;;\n"
+                "case \"$*\" in ready*) touch ready; [ ! -f ready-timeline ] || mv ready-timeline timeline ;; "
+                "*--disable-auto) touch \"disarmed-$2\" ;; esac ;;\n"
                 "  *) exit 1 ;;\n"
                 "esac\n"
             )
@@ -215,6 +218,15 @@ class AutoMergeWorkflowTests(unittest.TestCase):
         ):
             with self.subTest(options=options):
                 self.assertEqual(self.execute(pull, **options), (0, []))
+
+    def test_new_request_after_ready_blocks_later_sweeps_and_disarms_existing_request(self):
+        pull = self.eligible_pull(assignees=[{"id": 198982749}])
+        pending = WORK + [{"event": "commented", "created_at": "2026-01-01T00:02:00Z", "body": "@copilot revise"}]
+        self.assertEqual(self.execute(pull | {"draft": True}, ready_timeline=pending), (0, [READY]))
+        for timeline in (pending, WORK + [WORK[0] | {"created_at": "2026-01-01T00:03:00Z"}]):
+            self.assertEqual(self.execute(pull, timeline=timeline, event_name="schedule"), (0, []))
+            self.assertEqual(self.execute(pull | {"auto_merge": LEGACY}, timeline=timeline), (0, [DISARM]))
+        self.assertEqual(self.execute(pull | {"assignees": []}, timeline=[], event_name="schedule"), (0, [ARM]))
 
 
 if __name__ == "__main__":

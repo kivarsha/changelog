@@ -77,8 +77,13 @@ Verify that the merger mints a token without a fallback warning, then delete
 the old key in the App settings. If a key may have leaked, disable automation
 and revoke that key immediately.
 
-For rollout, record the controller PR and its `push` run on `main` at the
-merge commit SHA in [issue #63](https://github.com/kivarsha/changelog/issues/63).
+Use a fresh dispatch on `main` to check a repair. The watchdog looks for
+fallback warnings in runs created in the past hour. An older run that you
+re-run keeps its original creation time; check its warning step directly.
+
+After the controller is deployed on `main`, let it merge a fresh eligible
+PR. Record that PR and its `push` run at the merge commit SHA on `main`
+in [issue #63](https://github.com/kivarsha/changelog/issues/63).
 Confirm the factory App performed the merge before setting the Actions variable
 `FACTORY_APP_MERGE_VERIFIED` to `true` to migrate legacy auto-merge requests.
 For a watchdog branch update, record the PR number, new head SHA and the

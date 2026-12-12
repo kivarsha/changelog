@@ -150,6 +150,11 @@ jobs:
                   all(.[]; .status == "completed" and .conclusion == "success"))' >/dev/null
           }
 
+          # A new request can arrive after mark-ready, including between reconciliations.
+          armable() {
+            eligible arm <<<"$pull" && { ! eligible managed <<<"$pull" || completed_session; }
+          }
+
           migrated=false
           while IFS= read -r number; do
             [ -n "$number" ] || continue
@@ -175,9 +180,9 @@ jobs:
               if ! eligible ready <<<"$pull"; then continue; fi
               gh pr ready "$number" --repo "$GH_REPO"
               pull="$(gh api "repos/$GH_REPO/pulls/$number")"
-              if ! eligible completed <<<"$pull" || ! completed_session; then continue; fi
+              if ! eligible managed <<<"$pull"; then continue; fi
             fi
-            if ! eligible arm <<<"$pull"; then
+            if ! armable; then
               if jq -e '.auto_merge != null' <<<"$pull" >/dev/null; then merge_or_closed --disable-auto; fi
               continue
             fi
@@ -190,7 +195,7 @@ jobs:
               merge_or_closed --disable-auto
               if [ -n "$current" ]; then continue; fi
               pull="$(gh api "repos/$GH_REPO/pulls/$number")"
-              if ! eligible arm <<<"$pull" || jq -e '.auto_merge != null' <<<"$pull" >/dev/null; then continue; fi
+              if ! armable || jq -e '.auto_merge != null' <<<"$pull" >/dev/null; then continue; fi
             fi
             merge_or_closed --auto --merge --match-head-commit "$checked_sha"
           done <<<"$numbers"
