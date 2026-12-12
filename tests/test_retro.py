@@ -85,6 +85,7 @@ class RetroTests(unittest.TestCase):
                         ASSIGNMENT_EXPIRY="2027-01-11", WEEKLY_RETRO="true"), \
                 patch.object(retro, "datetime", wraps=datetime) as clock, \
                 patch.object(retro, "collect", side_effect=[ROW, dict.fromkeys(ROW)]), \
+                patch.object(retro.queue_metrics, "collect", return_value={"rechecks_per_merge": None}) as queue, \
                 patch.object(retro, "guardrail_reviews", return_value=None), patch.object(retro, "api", side_effect=api), \
                 patch.object(retro, "run", side_effect=write) as writes:
             clock.now.return_value = NOW
@@ -92,10 +93,13 @@ class RetroTests(unittest.TestCase):
             writes.reset_mock()
             retro.main()
             writes.assert_not_called()
+            queue.assert_called_with(repo, datetime(2026, 12, 28, tzinfo=timezone.utc),
+                                     datetime(2027, 1, 4, tzinfo=timezone.utc))
         self.assertEqual(len(comments), 3)
         self.assertEqual(len(issues), 3)
         self.assertIn("2026-W53", comments[-1]["body"])
         self.assertIn("2027-01-11", comments[-1]["body"])
+        self.assertIn('<!-- factory-queue:v1 {"rechecks_per_merge": null} -->', comments[-1]["body"])
         self.assertIn("is%3Aopen+label%3Aneeds%3Adecision", comments[-1]["body"])
         self.assertIn("/pulls?q=is%3Aopen+label%3Aneeds%3Adecision", comments[-1]["body"])
         self.assertNotIn("red_rounds", comments[-1]["body"])

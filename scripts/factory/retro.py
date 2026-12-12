@@ -7,6 +7,7 @@ import os
 from statistics import median
 from urllib.parse import urlencode
 
+from scripts.factory import queue_metrics
 from scripts.factory.metrics import KEYS, collect
 from scripts.factory.watchdog import BOT_ID, api, run, timestamp
 
@@ -167,12 +168,15 @@ def main():
     if os.environ.get("WEEKLY_RETRO") == "true":
         expiry = expiry_date(os.environ["ASSIGNMENT_EXPIRY"])
         sunday = today - (today.weekday() + 1) * DAY
+        until = now.replace(hour=0, minute=0, second=0, microsecond=0) - today.weekday() * DAY
+        queue = queue_metrics.collect(repo, until - 7 * DAY, until)
         if week(day) != week(sunday):
             _, _, records = ledger(comments, sunday)
         links = publish_proposals(repo, records, sunday, now)
         marker = f"<!-- factory-digest:v1 {week(sunday)} -->"
         save_comment(repo, number, marked_comment(comments, marker),
-                     marker + "\n" + digest(repo, links, expiry, today, guardrail_reviews(repo, sunday)))
+                     marker + "\n" + digest(repo, links, expiry, today, guardrail_reviews(repo, sunday)) +
+                     "\n<!-- factory-queue:v1 " + json.dumps(queue, sort_keys=True, allow_nan=False) + " -->")
 
 
 if __name__ == "__main__":

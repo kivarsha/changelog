@@ -9,10 +9,14 @@ import unittest
 WORKFLOW = Path(__file__).resolve().parents[1] / ".github/workflows/factory-auto-merge.yml"
 SHA = "a" * 40
 BASE = "b" * 40
+OTHER_SHA = "c" * 40
 TRUSTED = ["factory/invariants", "factory/privacy", "factory/plan-scope", "factory/review"]
 ARM = f"pr merge 7 --repo kivarsha/changelog --auto --merge --match-head-commit {SHA}"
 DISARM = "pr merge 7 --repo kivarsha/changelog --disable-auto"
 READY = "pr ready 7 --repo kivarsha/changelog"
+CLOSE = "pr close 7 --repo kivarsha/changelog --comment Closing this draft because Copilot marked the work blocked."
+LINK = {"number": 9, "repository": {"owner": {"login": "kivarsha"}, "name": "changelog"}}
+NOTICE = "Copilot reported blocked work in #7. The issue stays open for manual review."
 LEGACY = {"enabled_by": {"login": "github-actions[bot]"}}
 WORK = [
     {"event": event, "created_at": f"2026-01-01T00:0{i}:00Z", "performed_via_github_app": {"id": 1143301}}
@@ -31,26 +35,35 @@ class AutoMergeWorkflowTests(unittest.TestCase):
     def setUpClass(cls):
         source = subprocess.run(
             ["ruby", "-ryaml", "-rjson", "-e",
-             'puts JSON.generate(YAML.safe_load(File.read(ARGV[0]))["jobs"]["enable"])',
+             'puts JSON.generate(YAML.safe_load(File.read(ARGV[0])))',
              str(WORKFLOW)], check=True, stdout=subprocess.PIPE, text=True,
         )
-        cls.job = json.loads(source.stdout)
+        workflow = json.loads(source.stdout)
+        cls.workflow_run = workflow.get("on", workflow.get("true"))["workflow_run"]
+        cls.job = workflow["jobs"]["enable"]
         cls.steps = {step["name"]: step for step in cls.job["steps"]}
         cls.script = cls.steps["Reconcile native auto-merge"]["run"]
 
     def execute(
-        self, pull, *, run_sha=SHA, conclusion="success", event_name="workflow_run",
-        event_pull_requests=None, associated_prs=None, failed_merge_state=None, using_app=True,
+        self, pull, *, run_sha=SHA, conclusion="success", event_name="workflow_run", run_workflow="CI",
+        event_pull_requests=None, failed_merge_state=None, using_app=True,
         verified=False, timeline=WORK, inline=(), checks=CHECKS, runs=RUNS, after_checks=None,
         after_ready=None, required=("ci-core", "ci-ios"), after_disarm=None, sweep=(7,), ready_timeline=None,
         pins=(), merge_state="CLEAN", after_arm=None, fail_api="", writer="", ready_runs=None, extra_rules=(),
-        ready_rules=None, second_runs=None,
+        ready_rules=None, second_runs=None, second_pull=None,
+        links=(), issue=None, issue_comments=(), parked_label_exists=True,
     ):
+        if event_name == "workflow_run" and (
+            run_workflow not in self.workflow_run["workflows"] or "completed" not in self.workflow_run["types"]
+        ):
+            return 0, []
+
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "pull.json").write_text(json.dumps(pull))
+            if second_pull is not None:
+                (root / "pull-8.json").write_text(json.dumps(second_pull))
             (root / "after.json").write_text(json.dumps(failed_merge_state or pull))
-            (root / "associated.json").write_text(json.dumps(associated_prs or [{"number": 7}]))
             for name, value in {
                 "timeline": [timeline], "inline": [inline], "checks": checks,
                 "runs": [{"check_runs": runs, "total_count": len(runs)}],
@@ -60,6 +73,8 @@ class AutoMergeWorkflowTests(unittest.TestCase):
                 "after-disarm": after_disarm or pull | {"auto_merge": None},
                 "merge-state": {"mergeStateStatus": merge_state, "headRefOid": SHA, "baseRefOid": BASE},
                 "after-arm": after_arm or pull | {"state": "closed"},
+                "links": {"closingIssuesReferences": links},
+                "issue": issue or {"state": "open", "labels": []}, "issue-comments": [issue_comments],
             }.items():
                 (root / name).write_text(json.dumps(value))
             if after_checks is not None:
@@ -75,6 +90,7 @@ class AutoMergeWorkflowTests(unittest.TestCase):
             event = {}
             if event_name == "workflow_run":
                 event["workflow_run"] = {
+                    "name": run_workflow,
                     "pull_requests": event_pull_requests if event_pull_requests is not None else [{"number": 7}],
                     "head_sha": run_sha,
                     "conclusion": conclusion,
@@ -88,25 +104,36 @@ class AutoMergeWorkflowTests(unittest.TestCase):
                 "case \"$1\" in\n"
                 "  api)\n"
                 "    case \"$*\" in\n"
-                "      *\"commits/\"*\"/pulls\"*) jq -r '.[].number' \"$FIXTURE_ROOT/associated.json\" ;;\n"
-                "      *\"pulls?state=open\"*) printf '%s\\n' \"$SWEEP\" ;;\n"
-                "      *\"issues/7/timeline?per_page=100\") cat timeline ;;\n"
-                "      *\"pulls/7/comments?per_page=100\") cat inline ;;\n"
+                "      *\"issues/9/\"*|*\"issues/9\"|*\"labels/factory%3Aparked\"*) "
+                "[ \"$GH_TOKEN\" = workflow-token ] || exit 1; "
+                "case \"$*\" in *\"--method POST\"*) printf '%s\\n' \"$*\" >> calls ;; "
+                "*\"comments?\"*) cat issue-comments ;; *\"issues/9\") cat issue ;; "
+                "*) [ \"$PARKED_LABEL_EXISTS\" = true ] ;; esac ;;\n"
+                "      *\"pulls?state=open&base=main&per_page=100\"*) printf '%s\\n' \"$SWEEP\" ;;\n"
+                "      *\"issues/\"*\"/timeline?per_page=100\") cat timeline ;;\n"
+                "      *\"pulls/\"*\"/comments?per_page=100\") cat inline ;;\n"
                 "      *\"rules/branches/main\") cat rules ;;\n"
                 "      'api apps/github-actions --jq .id') echo 15368 ;;\n"
-                f"      *\"commits/{SHA}/check-runs?filter=latest&per_page=100\") cat runs ;;\n"
+                f"      *\"commits/{SHA}/check-runs?filter=latest&per_page=100\"|"
+                f"*\"commits/{OTHER_SHA}/check-runs?filter=latest&per_page=100\") cat runs ;;\n"
                 "      *pulls/7|*pulls/8) nr=${2##*/}; if [ -f failed ]; then cat after.json; "
                 "elif [ -f \"armed-$nr\" ]; then [ \"$FAIL_API\" != after-arm ] && cat after-arm; "
                 "elif [ -f \"disarmed-$nr\" ]; then cat after-disarm; "
-                "elif [ -f ready ]; then cat after-ready; else cat pull.json; fi ;;\n"
+                "elif [ -f \"pull-$nr.json\" ]; then "
+                "if [ -f \"ready-$nr\" ]; then jq '.draft = false' \"pull-$nr.json\"; else cat \"pull-$nr.json\"; fi; "
+                "elif [ -f \"ready-$nr\" ]; then cat after-ready; else cat pull.json; fi ;;\n"
                 "      *) echo \"unmatched API: $*\" >&2; exit 1 ;;\n"
                 "    esac ;;\n"
-                "  pr) shift; if [ \"$1\" = view ]; then cat merge-state; exit; fi; "
+                "  label) [ \"$GH_TOKEN\" = workflow-token ] || exit 1; printf '%s\\n' \"$*\" >> calls ;;\n"
+                "  pr) [ \"$GH_TOKEN\" = \"$PR_TOKEN\" ] || exit 1; shift; "
+                "if [ \"$1\" = view ]; then case \"$*\" in "
+                "*'--json closingIssuesReferences') cat links ;; "
+                "*'--json mergeStateStatus,baseRefOid,headRefOid') cat merge-state ;; *) exit 1 ;; esac; exit; fi; "
                 "if [ \"$1\" = checks ]; then [ ! -f after-checks ] || mv after-checks pull.json; "
                 "if [ \"$2\" = 8 ] && [ -f second-runs ]; then mv second-runs runs; fi; "
                 "cat checks; exit 0; fi; printf 'pr %s\\n' \"$*\" >> calls; "
                 "if [ \"$FAIL_MERGE\" = true ]; then touch failed; exit 1; fi; "
-                "case \"$*\" in ready*) touch ready; [ ! -f ready-timeline ] || mv ready-timeline timeline; "
+                "case \"$*\" in ready*) touch \"ready-$2\"; [ ! -f ready-timeline ] || mv ready-timeline timeline; "
                 "[ ! -f ready-rules ] || mv ready-rules rules; "
                 "[ ! -f ready-runs ] || mv ready-runs runs ;; *--match-head-commit*) touch \"armed-$2\" ;; "
                 "*--disable-auto) touch \"disarmed-$2\" ;; esac ;;\n"
@@ -124,6 +151,10 @@ class AutoMergeWorkflowTests(unittest.TestCase):
                 "USING_APP": str(using_app).lower(), "MIGRATION_VERIFIED": str(verified).lower(),
                 "SWEEP": "\n".join(map(str, sweep)),
                 "FAIL_MERGE": str(failed_merge_state is not None).lower(),
+                "GH_TOKEN": "app-token" if using_app else "workflow-token",
+                "PR_TOKEN": "app-token" if using_app else "workflow-token",
+                "ISSUE_TOKEN": "workflow-token",
+                "PARKED_LABEL_EXISTS": str(parked_label_exists).lower(),
             }
             result = subprocess.run(["bash", "-c", self.script], env=env, capture_output=True, text=True)
             calls = (root / "calls").read_text().splitlines() if (root / "calls").exists() else []
@@ -141,19 +172,38 @@ class AutoMergeWorkflowTests(unittest.TestCase):
         pull.update(overrides)
         return pull
 
-    def test_auto_merge_is_enabled_only_for_ci_on_current_head(self):
+    def test_sweep_arms_the_live_head_even_when_trigger_is_stale(self):
         status, calls = self.execute(self.eligible_pull())
         self.assertEqual(status, 0)
         self.assertEqual(calls, [ARM])
 
-        status, calls = self.execute(self.eligible_pull(), run_sha="b" * 40)
-        self.assertEqual(status, 0)
-        self.assertEqual(calls, [])
-
-    def test_falls_back_to_live_pull_requests_by_head_sha(self):
-        status, calls = self.execute(self.eligible_pull(), event_pull_requests=[])
+        status, calls = self.execute(self.eligible_pull(), run_sha=OTHER_SHA, conclusion="failure")
         self.assertEqual(status, 0)
         self.assertEqual(calls, [ARM])
+
+    def test_ios_completion_readies_and_arms_draft_after_ci(self):
+        pull = self.eligible_pull(draft=True, assignees=[{"id": 198982749}])
+        pending_checks = [CHECKS[0], CHECKS[1] | {"state": "IN_PROGRESS"}]
+        pending_runs = [RUNS[0], RUNS[1] | {"status": "in_progress", "conclusion": None}]
+        self.assertEqual(self.execute(pull, checks=pending_checks, runs=pending_runs), (0, []))
+
+        for event_pull_requests in ([{"number": 7}], []):
+            with self.subTest(event_pull_requests=event_pull_requests):
+                self.assertEqual(self.execute(pull, run_workflow="CI iOS", event_pull_requests=event_pull_requests),
+                                 (0, [READY, ARM]))
+
+    def test_surviving_completion_reconciles_both_open_prs(self):
+        pull = self.eligible_pull(draft=True, assignees=[{"id": 198982749}])
+        second = pull | {"head": pull["head"] | {"sha": OTHER_SHA}}
+        # PR 7's pending completion was replaced by PR 8's. Only PR 8's event runs.
+        self.assertEqual(self.execute(pull, run_workflow="CI iOS", run_sha=OTHER_SHA,
+                                      event_pull_requests=[{"number": 8}], sweep=(7, 8), second_pull=second),
+                         (0, [READY, ARM, READY.replace(" 7 ", " 8 "),
+                              ARM.replace(" 7 ", " 8 ").replace(SHA, OTHER_SHA)]))
+        self.assertEqual(self.execute(pull, run_workflow="CI iOS", run_sha=OTHER_SHA, conclusion="failure",
+                                      event_pull_requests=[{"number": 8}], sweep=(7, 8),
+                                      second_pull=second | {"draft": False, "auto_merge": LEGACY}),
+                         (0, [READY, ARM, DISARM.replace(" 7 ", " 8 ")]))
 
     def test_schedule_sweeps_open_pull_requests(self):
         for event in ("schedule", "workflow_dispatch"):
@@ -217,7 +267,6 @@ class AutoMergeWorkflowTests(unittest.TestCase):
         pull = self.eligible_pull(draft=True, assignees=[{"id": 198982749}])
         self.assertEqual(self.execute(pull), (0, [READY, ARM]))
         self.assertEqual(self.execute(pull | {"assignees": []}), (0, []))
-        self.assertEqual(self.execute(pull | {"title": "Blocked: storage"}), (0, []))
         for label in ("factory:parked", "needs:decision", "factory:rejected"):
             self.assertEqual(self.execute(pull | {"labels": [{"name": label}]}), (0, []))
         self.assertEqual(self.execute(pull | {"draft": False, "title": "Blocked: storage",
@@ -227,6 +276,36 @@ class AutoMergeWorkflowTests(unittest.TestCase):
             with self.subTest(change=change):
                 self.assertEqual(self.execute(pull, after_checks=pull | change), (0, []))
                 self.assertEqual(self.execute(pull, after_ready=pull | change | {"draft": False}), (0, [READY]))
+
+    def test_blocked_draft_parks_linked_issue_before_closing_even_on_red_ci(self):
+        pull = self.eligible_pull(draft=True, title="Blocked: storage", assignees=[{"id": 198982749}])
+        for using_app in (True, False):
+            with self.subTest(using_app=using_app):
+                self.assertEqual(self.execute(
+                    pull, conclusion="failure", links=[LINK], parked_label_exists=False, using_app=using_app,
+                ), (0, [
+                    "label create factory:parked --repo kivarsha/changelog",
+                    "api --method POST repos/kivarsha/changelog/issues/9/labels -f labels[]=factory:parked --silent",
+                    f"api --method POST repos/kivarsha/changelog/issues/9/comments -f body={NOTICE} --silent",
+                    CLOSE,
+                ]))
+
+    def test_blocked_draft_only_updates_a_single_open_local_issue(self):
+        pull = self.eligible_pull(draft=True, title="Blocked: storage", user={"id": 198982749, "type": "Bot"})
+        external = LINK | {"repository": {"owner": {"login": "another-repo"}, "name": "changelog"}}
+        for options in ({"links": [external]}, {"links": [LINK, LINK | {"number": 10}]},
+                        {"links": [LINK], "issue": {"state": "closed", "labels": []}}):
+            with self.subTest(options=options):
+                self.assertEqual(self.execute(pull, event_name="schedule", **options), (0, [CLOSE]))
+        self.assertEqual(self.execute(pull, links=[LINK], issue_comments=[{"user": {"id": 41898282}, "body": NOTICE}],
+                                      issue={"state": "open", "labels": [{"name": "factory:parked"}]}), (0, [CLOSE]))
+
+    def test_blocked_closure_respects_author_scope_and_halt(self):
+        pull = self.eligible_pull(draft=True, title="Blocked: storage", assignees=[{"id": 198982749}])
+        for change in ({"assignees": []}, {"labels": [{"name": "factory:halt"}]},
+                       {"head": pull["head"] | {"repo": {"full_name": "fork/changelog"}}}):
+            with self.subTest(change=change):
+                self.assertEqual(self.execute(pull | change, links=[LINK]), (0, []))
 
     def test_ambiguous_session_or_non_green_required_checks_keep_draft(self):
         pull = self.eligible_pull(draft=True, user={"id": 198982749, "type": "Bot"})
