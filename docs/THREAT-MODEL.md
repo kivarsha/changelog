@@ -46,6 +46,16 @@ the same value. Static isolation tests run from the PR head, so a change can
 weaken its own checks. A trusted-base required check remains necessary; the
 tests do not independently establish isolation.
 
+The `factory-assign` owner PAT also authenticates the watchdog's `nudge`
+job. Its owner identity can wake Copilot and its permissions exceed comment
+creation. Keep the PAT out of the reporting and branch-update jobs. The
+allowlisted inline job executes no PR code and posts only fixed text with a
+validated PR number and SHA. It checks live eligibility and session history.
+The two-request limit relies on retaining the owner's marked comments;
+editing or deleting them can erase that history. GitHub's comment API has
+no conditional head write. A head can move after the final read; the
+comment names the checked SHA and does not authorize a merge.
+
 Owner reports `factory-main` now requires PR, strict `ci-core` and `ci-ios`
 checks from GitHub Actions, and no bypass. Until walking loop proven, owner
 accepts absence of enforced plan-scope and privacy checks; add those controls
@@ -56,20 +66,23 @@ yet enforced.
 GitHub's default public-repository policy blocks `pull_request_target` runs
 at startup. Auto-merge and Dependabot workflows use trusted `workflow_run`
 after CI, `issue_comment` where needed, and scheduled reconciliation. They
-execute from `main`, inspect live PR state through API, verify run head
-against current PR head, disable auto-merge on a failed CI run for that
-head or an ineligible PR, and never check out PR code or consume run
-artifacts. If `workflow_run.pull_requests` empty, controller searches by head
-SHA and rechecks each live PR. Schedule catches missed events and label
-changes; backstop, not immediate emergency stop.
+execute from `main` and never check out PR code or consume run artifacts.
+Auto-merge sweeps all open PRs targeting `main` on every trigger and verifies
+each live head through the API. A non-success completion disables auto-merge
+only for its matching live head; ineligible PRs can also be disarmed.
+Schedule catches missed events and label changes; it is not an immediate
+emergency stop.
 Iteration 2 plan-scope and privacy checks must use `workflow_run`,
 `issue_comment` or `schedule`, never `pull_request_target`. Run artifacts and
 API responses are untrusted data.
 Issue-form headings and checkboxes identify expected input shape, not
 cryptographic proof of which UI created issue. Assignment workflow
 accepts only allowlisted authors and rechecks published input hash, issue's
-last edit time and current labels; those API reads and subsequent
-assignment are not atomic.
+last edit time and current labels. For inbox decisions it also checks the
+source plan, the source-to-comment binding and the live owner answer. A
+status label, a receipt or a collapsed inbox comment alone cannot authorize
+assignment. The API reads and subsequent assignment are not atomic: a hold
+can block the next assignment, but cannot cancel a session already started.
 
 ## Assets and trust boundaries
 
@@ -161,14 +174,14 @@ automation credential has larger blast radius and must be revocable.
   code. A stolen key could mint tokens up to the installation's full
   permissions; narrower job tokens do not reduce that risk. Keep it
   separate from planner and assignment credentials. If minting fails,
-  fall back to `github.token`, warn and flag the fallback in the watchdog.
+  only the merger may fall back to `github.token`. The watchdog retries the
+  branch-update mint once, then skips the update. Report either condition.
   Verify `push` and `pull_request` triggers at their resulting SHAs.
   Privileged auto-merge and Dependabot handling run from `main`
   on CI `workflow_run` completion, relevant `issue_comment` events and a
-  schedule; no PR code or workflow-run artifacts are consumed. Fork-associated
-  PRs are resolved from the run head SHA when the event omits its PR list, then
-  revalidated through the live API. Keep iteration-2 plan-scope and privacy
-  checks on `workflow_run`, `issue_comment` or `schedule`; never restore
+  schedule; no PR code or workflow-run artifacts are consumed. Auto-merge
+  revalidates open PRs through the live API on every sweep. Keep iteration-2
+  plan-scope and privacy checks on `workflow_run`, `issue_comment` or `schedule`; never restore
   `pull_request_target`. An automation that cannot prove these invariants
   stays disabled.
 - Release work must not sign or publish until credentials, environment

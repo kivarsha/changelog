@@ -211,7 +211,7 @@ def action_pages(path, key):
         page += 1
 
 
-def recent_fallback(repo, workflow, job_name, now):
+def recent_token_warning(repo, workflow, job_name, warning_step, now):
     base = f"repos/{repo}/actions"
     since = quote(">=" + (now - timedelta(hours=1)).isoformat(), safe="")
     events = {"workflow_dispatch", "schedule"}
@@ -222,7 +222,7 @@ def recent_fallback(repo, workflow, job_name, now):
         if item["event"] not in events or (item["head_repository"] or {}).get("full_name") != repo:
             continue
         jobs = action_pages(f"{base}/runs/{item['id']}/jobs?filter=all", "jobs")
-        if any(step["name"] == "Warn on factory token fallback" and step["conclusion"] == "success"
+        if any(step["name"] == warning_step and step["conclusion"] == "success"
                for job in jobs if job["name"] == job_name for step in job.get("steps", [])):
             return item["id"]
     return None
@@ -230,16 +230,47 @@ def recent_fallback(repo, workflow, job_name, now):
 
 def token_fallbacks(repo, now):
     found = {}
-    for workflow, job, operation in (("factory-auto-merge.yml", "enable", "auto-merge"),
-                                     ("factory-watchdog.yml", "update_behind", "branch updates")):
-        run_id = recent_fallback(repo, workflow, job, now)
+    for workflow, job, step, fingerprint, message in (
+        ("factory-auto-merge.yml", "enable", "Warn on factory token fallback", "github.token",
+         "Factory used `github.token` for auto-merge in {run}. Downstream CI may not start."),
+        ("factory-watchdog.yml", "update_behind", "Report skipped branch update", "mint-exhausted",
+         "Factory skipped the branch update after two unsuccessful App token mints in {run}."),
+    ):
+        run_id = recent_token_warning(repo, workflow, job, step, now)
         if run_id is not None:
             found[f"token:{job}"] = {
-                "fingerprint": "github.token",
-                "text": (f"- Factory used `github.token` for {operation} in "
-                         f"[run {run_id}](https://github.com/{repo}/actions/runs/{run_id}). Downstream CI may not start."),
+                "fingerprint": fingerprint,
+                "text": "- " + message.format(run=f"[run {run_id}](https://github.com/{repo}/actions/runs/{run_id})"),
             }
     return found
+
+
+def repair_limit_reached(repo, pull, allowed, checks):
+    author = pull["user"]
+    copilot = (author.get("type") == "Bot" and author["id"] == COPILOT_ID or
+               author.get("type") == "User" and author["login"] in allowed and
+               any(user["id"] == COPILOT_ID for user in pull.get("assignees", [])))
+    if not copilot:
+        return False
+    number = pull["number"]
+    template = re.compile(
+        rf"@copilot Repair the merge conflict or failed required checks on PR #{number} at ([0-9a-f]{{40}})\."
+        r"\n\n<!-- factory-watchdog:nudge:v1:\1 -->"
+    )
+    comments = api(f"repos/{repo}/issues/{number}/comments?per_page=100", paginate=True)
+    heads = {match[1] for comment in comments if comment["user"]["login"] == repo.split("/")[0]
+             and (match := template.fullmatch(comment.get("body") or ""))}
+    if len(heads) < 2:
+        return False
+    live = api(f"repos/{repo}/pulls/{number}")
+    if (not trusted_pull(live, repo, allowed) or live["head"]["sha"] != pull["head"]["sha"] or
+            any(label["name"] == "factory:halt" for label in live["labels"])):
+        return False
+    if live["mergeable_state"] == "dirty":
+        return True
+    if pull["draft"]:
+        checks, _ = check_state(number)
+    return checks != "green"
 
 
 def process_pulls(repo, allowed, now):
@@ -252,6 +283,11 @@ def process_pulls(repo, allowed, now):
             continue
         number = pull["number"]
         checks, red_since = ("unknown", None) if pull["draft"] else check_state(number)
+        if repair_limit_reached(repo, pull, allowed, checks):
+            sha = pull["head"]["sha"]
+            found[f"repair:{number}"] = {"fingerprint": sha,
+                                         "text": f"- #{number} at `{sha}`: two repair requests used; no more nudges."}
+            continue
         if checks == "green" and not pull["draft"] and pull.get("auto_merge") is None:
             dispatch_merge = True
         if not stalled(pull, checks, red_since, now) or not unchanged(repo, pull):
@@ -303,6 +339,14 @@ def process_report(repo, found, now):
         if not key.startswith("branch:") or age(now, entry["since"]) >= timedelta(minutes=30)
     }
     lines = [found[key]["text"] for key in sorted(visible)] or ["No stalled work."]
+    inboxes = [issue["number"] for issue in issues if "pull_request" not in issue and
+               issue["user"]["id"] == BOT_ID and issue.get("title") == "Decisions" and
+               issue.get("body") == "<!-- factory-decisions-inbox:v1 -->"]
+    waiting = sorted(issue["number"] for issue in issues if "pull_request" not in issue and
+                     any(label["name"] == "needs:decision" for label in issue.get("labels", [])))
+    if waiting and len(inboxes) == 1:
+        lines += ["", f"[Decisions inbox](https://github.com/{repo}/issues/{inboxes[0]})",
+                  "Waiting: " + ", ".join(f"#{number}" for number in waiting)]
     body = (REPORT_MARKER + "\n" + STATE_MARKER + json.dumps(state, sort_keys=True) +
             " -->\n\n" + "\n".join(lines))
     if not report:
@@ -324,7 +368,7 @@ def process_report(repo, found, now):
             run("api", "--method", "PATCH", f"repos/{repo}/issues/{number}", "-f", f"body={body}")
             metric("report_updated", number)
     if any(age(now, state[key]["since"]) >= timedelta(hours=2, minutes=30 if key.startswith("branch:") else 0)
-           for key in visible):
+           for key in visible if not key.startswith("repair:")):
         since = quote((now - timedelta(days=1)).isoformat(), safe="")
         comments = api(f"repos/{repo}/issues/comments?since={since}&per_page=100", paginate=True)
         if not owner_ping_recent(comments, now):

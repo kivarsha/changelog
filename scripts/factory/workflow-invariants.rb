@@ -1,16 +1,23 @@
 #!/usr/bin/env ruby
 # frozen_string_literal: true
 
+require "digest"
 require "json"
 require "open3"
 require "yaml"
 
 module FactoryWorkflowInvariants
-  CONTROL_PLANE = %r{\A(?:CODEOWNERS\z|\.gitleaks[^/]*\z|\.swiftlint[^/]*\z|(?:[^/]+/)*factory\.(?:json|ya?ml)\z|config/factory/|scripts/|\.github/|tests/(?:workflow_invariants_test\.rb|test_(?:agent_checks|assignment_isolation|auto_merge_workflow|canary_probe|ci_concurrency|command_acks|decisions|factory_assignment|diff_inventory|grant|guardrail_report|planner|privacy|repo_settings|trusted_[^/]+|watchdog)\.py)\z)}i.freeze
+  CONTROL_PLANE = %r{\A(?:CODEOWNERS\z|\.gitleaks[^/]*\z|\.swiftlint[^/]*\z|(?:[^/]+/)*factory\.(?:json|ya?ml)\z|config/factory/|scripts/|\.github/|tests/(?:workflow_invariants_test\.rb|test_(?:agent_checks|assignment_isolation|auto_merge_workflow|canary_probe|ci_concurrency|command_acks|decision_reactions|decisions|factory_assignment|diff_inventory|grant|guardrail_report|metrics|planner|privacy|repo_settings|retro|trusted_[^/]+|watchdog|watchdog_nudge)\.py)\z)}i.freeze
   REQUIRED_JOBS = { ".github/workflows/ci.yml" => %w[ci-core], ".github/workflows/ci-ios.yml" => %w[ci-ios] }.freeze
   WRITE_JOBS = {
     ".github/workflows/factory-auto-merge.yml" => "enable",
     ".github/workflows/factory-watchdog.yml" => "update_behind"
+  }.freeze
+  # Review the entire inline job, including its inputs and entry conditions.
+  ASSIGNMENT_JOBS = {
+    [".github/workflows/factory-assign.yml", "assign"] => "49fc45162cc8c714a0d05e1b915b41f1e396b8e94ee8b11d65587a8aa748ce1e",
+    [".github/workflows/factory-canary.yml", "hashes"] => "9edec7411754eefc25a28586061b2ae929c90853f4c893929c33ef4044a7c384",
+    [".github/workflows/factory-watchdog.yml", "nudge"] => "ad8575874176feece9866c8984679e42ae49304510c671f58373a63b01af2fb2"
   }.freeze
   TOKEN_ACTION = "actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc"
   UNTRUSTED_SOURCE = %r{
@@ -86,12 +93,29 @@ module FactoryWorkflowInvariants
     end
   end
 
+  def self.sorted(value)
+    case value
+    when Hash then value.sort_by { |key, _| key.to_s }.to_h.transform_values { |v| sorted(v) }
+    when Array then value.map { |v| sorted(v) }
+    else value
+    end
+  end
+
   def self.token_step?(step, job_name)
+    return false unless step.is_a?(Hash)
+
     inputs = TOKEN_INPUTS
     inputs = inputs.merge("permission-checks" => "read", "permission-statuses" => "read") if job_name == "enable"
-    step.is_a?(Hash) && step["uses"] == TOKEN_ACTION && step["id"] == "app-token" &&
+    keys = %w[name id uses with continue-on-error]
+    if job_name == "update_behind" && step["id"] == "app-token-retry"
+      return false unless step["if"] == "steps.app-token.outputs.token == ''"
+      keys << "if"
+    else
+      return false unless step["id"] == "app-token"
+    end
+    step["uses"] == TOKEN_ACTION &&
       step["with"] == inputs && step["continue-on-error"] == true &&
-      (step.keys - %w[name id uses with continue-on-error]).empty? && !secret_reference?(step["name"])
+      (step.keys - keys).empty? && !secret_reference?(step["name"])
   end
 
   def self.write_job_errors(path, name, workflow, job, steps)
@@ -100,7 +124,9 @@ module FactoryWorkflowInvariants
     triggers = events.is_a?(Hash) ? events.keys : Array(events)
     allowed = %w[schedule workflow_dispatch]
     ci_completion = events.is_a?(Hash) && events["workflow_run"] == { "workflows" => ["CI"], "types" => ["completed"] }
-    allowed << "workflow_run" if ci_completion && %w[enable update_behind].include?(name)
+    allowed << "workflow_run" if name == "update_behind" && ci_completion
+    allowed << "workflow_run" if name == "enable" && events.is_a?(Hash) &&
+      events["workflow_run"] == { "workflows" => ["CI", "CI iOS"], "types" => ["completed"] }
     errors << "#{path}: untrusted factory-write trigger" unless !triggers.empty? && (triggers - allowed).empty?
     main_guard = "github.ref == 'refs/heads/main'"
     guards = [main_guard]
@@ -116,7 +142,8 @@ module FactoryWorkflowInvariants
     end
     errors << "#{path}: factory-write requires main" unless guards.any? { |g| [g, "${{ #{g} }}"].include?(job["if"]) }
     token_steps, other_steps = steps.partition { |step| token_step?(step, name) }
-    errors << "#{path}: expected exactly one vetted App token step" unless token_steps.size == 1
+    ids = name == "update_behind" ? %w[app-token app-token-retry] : %w[app-token]
+    errors << "#{path}: unexpected App token steps" unless token_steps.map { |s| s["id"] } == ids
     errors << "#{path}: unexpected factory-write secret reference" if secret_reference?(job.merge("steps" => other_steps))
     other_steps.each do |step|
       next unless step.is_a?(Hash)
@@ -241,6 +268,18 @@ module FactoryWorkflowInvariants
       environment = environment["name"] if environment.is_a?(Hash)
       errors << "#{path}: dynamic environment name is forbidden" if environment.to_s.include?("${{")
       write_job = WRITE_JOBS[path] == name
+      digest = ASSIGNMENT_JOBS[[path, name]]
+      assignment_env = environment.to_s.casecmp?("factory-assign")
+      assignment_token = secret_reference?(job) { |secret| secret.nil? || secret.casecmp?("GH_AW_AGENT_TOKEN") }
+      if digest
+        errors << "#{path}: expected verified factory-assign environment" unless
+          environment == "factory-assign" && trusted_environments.include?(environment)
+        errors << "#{path}: assignment job cannot inherit env or defaults" if workflow.key?("env") || workflow.key?("defaults")
+        errors << "#{path}: unreviewed assignment job" unless
+          Digest::SHA256.hexdigest(JSON.generate(sorted(job), ascii_only: true)) == digest
+      elsif assignment_env || assignment_token
+        errors << "#{path}: assignment credential job is not allowlisted"
+      end
       if secret_reference?(job) && !trusted_environments.include?(environment)
         errors << "#{path}: secret reference outside a verified main-only environment"
       end
@@ -249,6 +288,7 @@ module FactoryWorkflowInvariants
       steps.each { |step| check_keys(step, %w[uses run with]) }
 
       if write_job
+        errors << "#{path}: branch updates require a read-only workflow token" if name == "update_behind" && effective.value?(2)
         errors << "#{path}: expected verified factory-write environment" unless
           environment == "factory-write" && trusted_environments.include?(environment)
         errors.concat(write_job_errors(path, name, workflow, job, steps))

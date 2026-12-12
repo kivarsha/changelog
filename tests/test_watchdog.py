@@ -241,16 +241,17 @@ class WatchdogTests(unittest.TestCase):
             watchdog.update_behind("kivarsha/changelog", set())
             metric.assert_called_once_with("branch_update_attempted", 7)
 
-    def test_both_fallback_flags_survive_later_healthy_or_skipped_jobs(self):
+    def test_token_warnings_survive_later_healthy_or_skipped_jobs(self):
         def attempt(number, **overrides):
             return {"id": number, "event": "schedule", "head_repository": {"full_name": "org/repo"}} | overrides
 
         for merge, update in (("success", "skipped"), ("skipped", "success"), ("success", "success"),
                               ("skipped", "skipped")):
             def job(name, conclusion):
+                warning = "Report skipped branch update" if name == "update_behind" else "Warn on factory token fallback"
                 return {"jobs": [{"name": name, "conclusion": "success", "steps": [
                     {"name": "Mint factory write token", "conclusion": "success"},
-                    {"name": "Warn on factory token fallback", "conclusion": conclusion}]}]}
+                    {"name": warning, "conclusion": conclusion}]}]}
 
             no_mint = job("update_behind", "skipped")
             no_mint["jobs"][0]["steps"][0]["conclusion"] = "skipped"
@@ -264,8 +265,14 @@ class WatchdogTests(unittest.TestCase):
                 found = watchdog.token_fallbacks("org/repo", NOW)
                 self.assertEqual("token:enable" in found, merge == "success")
                 self.assertEqual("token:update_behind" in found, update == "success")
-                for flag in found.values():
-                    self.assertIn("Downstream CI may not start", flag["text"])
+                if merge == "success":
+                    self.assertIn("Downstream CI may not start", found["token:enable"]["text"])
+                if update == "success":
+                    warning = found["token:update_behind"]
+                    self.assertEqual(warning["fingerprint"], "mint-exhausted")
+                    self.assertIn("skipped the branch update", warning["text"])
+                    self.assertIn("/actions/runs/2)", warning["text"])
+                    self.assertNotIn("github.token", warning["text"])
                 for index in (0, 3):
                     self.assertIn("branch=main&status=completed&created=%3E%3D2026-12-11T11%3A00",
                                   api.call_args_list[index].args[0])
@@ -301,6 +308,35 @@ class WatchdogTests(unittest.TestCase):
             write.assert_not_called()
             metric.assert_called_once_with("report_created", 42)
 
+    def test_exhausted_repairs_replace_stall_report_without_owner_ping(self):
+        repo = "kivarsha/changelog"
+        pr = pull(user={"id": watchdog.COPILOT_ID, "type": "Bot", "login": "Copilot"})
+
+        def comment(sha, login="kivarsha"):
+            return {"user": {"login": login}, "body":
+                    f"@copilot Repair the merge conflict or failed required checks on PR #7 at {sha}.\n\n"
+                    f"<!-- factory-watchdog:nudge:v1:{sha} -->"}
+
+        other = "b" * 40
+        prior = [comment(SHA), comment(SHA), comment(other, "untrusted")]
+        with patch.object(watchdog, "api", return_value=prior):
+            self.assertFalse(watchdog.repair_limit_reached(repo, pr, set(), "red"))
+        with patch.object(watchdog, "api", side_effect=[[pr], prior + [comment(other)],
+                                                        pr | {"mergeable_state": "clean"}]), \
+             patch.object(watchdog, "check_state", return_value=("red", ago(4))):
+            found = watchdog.process_pulls(repo, set(), NOW)
+            self.assertEqual(set(found), {"repair:7"})
+            self.assertIn(SHA, found["repair:7"]["text"])
+        state = {"repair:7": {"fingerprint": SHA, "since": ago(5)}}
+        report = {"number": 42, "user": {"id": watchdog.BOT_ID},
+                  "body": watchdog.REPORT_MARKER + "\n" + watchdog.STATE_MARKER + json.dumps(state) + " -->",
+                  "labels": [{"name": "factory:stalled"}]}
+        with patch.object(watchdog, "api", side_effect=[[report]]), patch.object(watchdog, "run") as run, \
+             patch.object(watchdog, "write") as write:
+            watchdog.process_report(repo, found, NOW)
+            self.assertIn("two repair requests used", run.call_args.args[-1])
+            write.assert_not_called()
+
     def test_branch_requires_30_minutes_observed_without_progress(self):
         repo = "kivarsha/changelog"
         found = {"branch:work": {"fingerprint": SHA, "text": "- Branch: `work`"}}
@@ -318,6 +354,21 @@ class WatchdogTests(unittest.TestCase):
              patch.object(watchdog, "run") as run, patch.object(watchdog, "metric"):
             watchdog.process_report(repo, found, NOW)
             self.assertIn("No stalled work.", run.call_args.args[-1])
+
+    def test_digest_links_waiting_issues_and_the_bot_inbox(self):
+        issues = [
+            {"number": 12, "user": {"id": watchdog.BOT_ID}, "title": "Decisions",
+             "body": "<!-- factory-decisions-inbox:v1 -->"},
+            {"number": 14, "user": {"id": 1}, "labels": [{"name": "needs:decision"}]},
+            {"number": 16, "user": {"id": 1}, "labels": [{"name": "decision:made"}]},
+        ]
+        with patch.object(watchdog, "api", side_effect=[issues, [{"name": "factory:stalled"}]]), \
+             patch.object(watchdog, "run", return_value='{"number":42}') as run:
+            watchdog.process_report("kivarsha/changelog", {"pr:7": {"fingerprint": SHA, "text": "#7"}}, NOW)
+            body = run.call_args.args[-3]
+            self.assertIn("[Decisions inbox](https://github.com/kivarsha/changelog/issues/12)", body)
+            self.assertIn("Waiting: #14", body)
+            self.assertNotIn("#16", body)
 
     def test_report_waits_two_hours_and_limits_owner_ping(self):
         repo = "kivarsha/changelog"
@@ -423,6 +474,8 @@ class WatchdogTests(unittest.TestCase):
                           "<!-- factory-parked:v1:33 -->"}
         with patch.object(parking, "api", return_value=[event]):
             self.assertTrue(parking.decision_matches("org/repo", 4, [notice], 42))
+            self.assertTrue(parking.decision_matches("org/repo", 4, [notice], 42, event_id=33))
+            self.assertFalse(parking.decision_matches("org/repo", 4, [notice], 42, event_id=32))
             self.assertFalse(parking.decision_matches("org/repo", 4, [notice], 43))
             for notices in ([], [notice, notice], [notice | {"user": {"id": 123}}], [notice | {"user": None}],
                             [notice | {"created_at": ago(2), "updated_at": ago(2)}],
@@ -431,6 +484,14 @@ class WatchdogTests(unittest.TestCase):
                             [notice | {"body": notice["body"].replace("comment 42", "comment 42 or 43")}]):
                 with self.subTest(notices=notices):
                     self.assertFalse(parking.decision_matches("org/repo", 4, notices, 42))
+
+    def test_daily_decision_parks_share_one_serialized_recheck(self):
+        labels = [{"name": "factory:parked"}]
+        issues = [{"number": n, "user": {"login": "owner"}, "labels": labels} for n in (4, 5)]
+        with patch.object(parking, "api", side_effect=[issues, [], []]), \
+             patch.object(parking, "condition", return_value=("decision", 42)), patch.object(parking, "run") as run:
+            parking.sweep("org/repo", {"owner"})
+            run.assert_called_once_with("workflow", "run", "factory-decisions.yml", "--repo", "org/repo", "--ref", "main")
 
     def test_unavailable_evidence_leaves_issue_parked_without_stopping_sweep(self):
         labels = [{"name": "factory:parked"}]

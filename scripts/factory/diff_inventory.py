@@ -29,6 +29,7 @@ _CONTROL = (
     "tests/test_agent_checks.py",
     "tests/test_assignment_isolation.py",
     "tests/test_diff_inventory.py",
+    "tests/test_decision_reactions.py",
     "tests/test_canary_probe.py",
     "tests/test_ci_concurrency.py",
     "tests/test_command_acks.py",
@@ -37,11 +38,14 @@ _CONTROL = (
     "tests/test_factory_assignment.py",
     "tests/test_grant.py",
     "tests/test_guardrail_report.py",
+    "tests/test_metrics.py",
     "tests/test_planner.py",
     "tests/test_privacy.py",
     "tests/test_repo_settings.py",
+    "tests/test_retro.py",
     "tests/test_trusted_*.py",
     "tests/test_watchdog.py",
+    "tests/test_watchdog_nudge.py",
     "tests/workflow_invariants_test.rb",
 )
 _SENSITIVE = (

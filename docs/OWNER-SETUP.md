@@ -49,7 +49,10 @@ credentials or denylist contents in repository content, logs or chat.
    Replace `GH_AW_AGENT_TOKEN` in `factory-assign`. Record expirations privately
    and renew both tokens before they expire.
    Then set `FACTORY_ASSIGN_ENABLED` to `true` and add a comment to the
-   synthetic idea as the owner to trigger assignment.
+   synthetic idea as the owner to trigger assignment. The queue defaults to
+   three slots, with the last reserved for an unblocker. To change the cap,
+   set `FACTORY_MAX_IN_FLIGHT` to a positive integer. `FACTORY_ASSIGN_ENABLED`
+   also enables the watchdog's bounded repair mentions using the same owner PAT.
 9. Verify **Enable automations** is available for Agent Merge and test that
    it can repair failed CI on a same-repository PR. Agent Merge does not
    merge PRs. Verify commit authors and trailers on a synthetic test before
@@ -63,6 +66,40 @@ rotation and recovery; do not request the assignment token again.
 Fine-grained token requirements are documented for
 [assignment](https://github.github.com/gh-aw/reference/copilot-cloud-agent/#authentication)
 and [inference](https://github.github.com/gh-aw/reference/auth/#copilot_github_token).
+
+## Answer a decision
+
+Open the pinned **Decisions** issue and react on the comment for your idea.
+👍 accepts the recommendation, 🚀 picks A, 🎉 picks B, ❤️ picks C, 👎 puts
+the idea on hold, and 😕 pauses it for a question. 👀 means the factory saw
+a command. It never approves work.
+
+The source issue links to your brief. Expect one inbox mention for a
+30-minute batch, or an earlier mention if a decision is urgent. The factory
+checks reactions every five minutes, though GitHub may delay a run. Your
+latest reaction counts. If two answers tie, remove the one you don’t want.
+
+To answer by comment, use `/decide #34 A` or `/approve #34` in the inbox.
+Substitute your source issue number. The full `kivarsha/changelog#34` reference also works.
+On the source issue, use `/decide A`, `/decide B`, `/decide C` or `/approve`.
+After you decide, the brief shows your choice and the date. If Copilot has
+already started, putting the issue on hold won’t stop that session.
+If you remove an answer and the question reopens, leave a fresh reaction
+or command on the current brief. Check the source link for the full plan.
+
+## Weekly factory digest
+
+Set the repository Actions variable `FACTORY_CONTROLS_ISSUE` to the number
+of an open controls issue and subscribe to it. On Mondays the digest links
+open decisions, merged guardrail changes and any proposed fixes. Follow a
+proposal's idea-form link to send it to the planner. Close the proposal
+after submitting or declining it.
+
+The first assignment token expires on 2027-01-11. Set a private calendar
+reminder to renew it before then. After each renewal, replace the secret in
+`factory-assign` and set `FACTORY_ASSIGNMENT_TOKEN_EXPIRES_ON` to the next
+expiry (`YYYY-MM-DD`). Only the date goes in this variable and the public
+digest. Never enter the token in an issue, variable or workflow input.
 
 ## Factory write credentials
 
@@ -81,7 +118,7 @@ the old key in the App settings. If a key may have leaked, disable automation
 and revoke that key immediately.
 
 Use a fresh dispatch on `main` to check a repair. The watchdog looks for
-fallback warnings in runs created in the past hour. An older run that you
+merger fallbacks and skipped branch updates in runs created in the past hour. An older run that you
 re-run keeps its original creation time; check its warning step directly.
 
 After the controller is deployed on `main`, let it merge a fresh eligible

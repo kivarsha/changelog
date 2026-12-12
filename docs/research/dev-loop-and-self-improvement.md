@@ -234,6 +234,15 @@ are `null`, never zero.
 | `startup_failures`, `red_main` | Conclusions on `main`; missing push CI counts unknown. |
 | `friction` | Counts per `friction:*` label. No titles or bodies. |
 | `quota` | Retro proposals in last 7 days; open `factory:improvement` issues. |
+| `rechecks_per_merge` | Mean extra attempts beyond the first run of each required CI workflow, across PR heads and reruns before merge. |
+| `green_to_merge_p95_min` | Nearest-rank p95 minutes from first simultaneous required-check success on the final PR head to merge. |
+
+For [retro #36](https://github.com/kivarsha/changelog/issues/36), call
+`scripts.factory.queue_metrics.collect(repo, since, until)` for the whole
+UTC reporting window, or run `python3 -m scripts.factory.queue_metrics`
+with `GH_REPO` and a read-only GitHub token. The CLI defaults to the last
+seven complete UTC days. Output includes cohort and sample counts. Missing
+samples are not zero; do not average daily percentiles.
 
 ## Retro agent spec
 
