@@ -19,7 +19,7 @@ module FactoryWorkflowInvariants
   DASHBOARD_DIGEST = "da51c1c4741a666838e90d8977a1b9283972331b9b6797994465b9ecd2629315"
   # Review the entire inline job, including its inputs and entry conditions.
   ASSIGNMENT_JOBS = {
-    [".github/workflows/factory-assign.yml", "assign"] => "430af51581a6129afd574745f62d3c39cbe99729da9aa6c90358cca0cf049f82",
+    [".github/workflows/factory-assign.yml", "assign"] => "3e5b2795a29e8f2f33c9785fd271e09764449a0cd411d75ddaee3827763b7de2",
     [".github/workflows/factory-canary.yml", "hashes"] => "9edec7411754eefc25a28586061b2ae929c90853f4c893929c33ef4044a7c384",
     [".github/workflows/factory-watchdog.yml", "nudge"] => "ad8575874176feece9866c8984679e42ae49304510c671f58373a63b01af2fb2"
   }.freeze
