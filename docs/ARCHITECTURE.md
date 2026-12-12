@@ -57,7 +57,9 @@ Live synthetic routine idea and synthetic decision idea each got planner
 comment; latter also got brief. Inference token excluded from gh-aw agent
 container. Assignment stays disabled while its token is a canary → full
 idea-to-merged-build loop and phone-push delivery not yet verified.
-Simulator artifact is not signed device build or TestFlight release.
+The same workflow also packages an unsigned iPhone IPA for local re-signing
+and sideloading. CI holds no signing credentials and publishes no TestFlight
+release. See [owner setup](OWNER-SETUP.md#try-changelog-on-an-iphone).
 Merges made with workflow token may not trigger push workflow, so six-hour
 sweep builds latest unbuilt `main` revision. Intermediate merges can batch
 into that artifact.
