@@ -167,7 +167,8 @@ def main():
                                          os.environ.get("FACTORY_ASSIGN_ENABLED") == "true")
                     if (choice and choice[0] in ("recommendation", "A", "B", "C") and
                             os.environ.get("FACTORY_ASSIGN_ENABLED") == "true" and
-                            not any(assignee.get("login") == "copilot-swe-agent[bot]"
+                            not any(assignee.get("id") == 198982749 or
+                                    assignee.get("login") == "copilot-swe-agent[bot]"
                                     for assignee in issue.get("assignees", []))):
                         dispatch_assignment = True
                 if choice:

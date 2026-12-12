@@ -126,6 +126,23 @@ class DecisionTests(unittest.TestCase):
             self.assertEqual(calls.call_count, 1)
             self.assertIn("Assignment is paused.", calls.call_args.args[0][-1])
 
+    def test_existing_copilot_assignee_does_not_dispatch_again(self):
+        self.comments[1]["id"] = 44
+        self.comments[1]["body"] += "\nReact to answer. Comment if you need more."
+        reaction = {"id": 101, "user": {"login": "kivarsha"}, "content": "+1",
+                    "created_at": "2026-01-03T00:00:00Z"}
+        issue = {"number": 2, "user": {"login": "kivarsha"},
+                 "assignees": [{"id": 198982749, "login": "Copilot"}]}
+        with patch.object(decisions, "api", side_effect=[[issue], [reaction]]), \
+             patch.object(decisions, "comments", return_value=self.comments), \
+             patch.object(decisions.subprocess, "run") as calls, \
+             patch.dict(os.environ, {"GH_REPO": "kivarsha/changelog",
+                                     "FACTORY_ALLOWED_AUTHORS": '["kivarsha"]',
+                                     "FACTORY_ASSIGN_ENABLED": "true"}), \
+             patch.object(sys, "argv", ["decisions.py", "reconcile"]):
+            decisions.main()
+            self.assertEqual(calls.call_count, 1)
+
     def test_newer_command_supersedes_reaction_and_equal_time_is_ambiguous(self):
         self.comments[1]["id"] = 44
         self.comments[1]["body"] += "\nReact to answer. Comment if you need more."
