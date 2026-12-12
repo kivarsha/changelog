@@ -7,6 +7,7 @@ import os
 from statistics import median
 from urllib.parse import urlencode
 
+from scripts.factory.diff_inventory import classify
 from scripts.factory.metrics import KEYS, collect
 from scripts.factory.watchdog import BOT_ID, api, run, timestamp
 
@@ -109,9 +110,35 @@ def publish_proposals(repo, records, sunday, now):
     return links
 
 
-def digest(repo, links, expiry, today):
-    decisions = f"https://github.com/{repo}/issues?q=is%3Aissue+is%3Aopen+label%3Aneeds%3Adecision"
-    lines = [f"[Open decisions awaiting your reply]({decisions})"]
+def guardrail_reviews(repo, sunday):
+    window = f"{sunday - 6 * DAY}..{sunday}"
+    search = f"merged:{window} base:main"
+    try:
+        pulls = json.loads(run("pr", "list", "--repo", repo, "--state", "merged", "--search", search,
+                               "--limit", "101", "--json", "number"))
+        if len(pulls) > 100:
+            raise ValueError("review window exceeds lookup limit")
+        changes = []
+        for pull in pulls:
+            number = int(pull["number"])
+            paths = json.loads(run("api", "--paginate", "--slurp", f"repos/{repo}/pulls/{number}/files?per_page=100",
+                                   "--jq", "[.[][] | [.filename, .previous_filename]]"))
+            # GitHub truncates at 3,000 files. Ask for review if the diff could be incomplete.
+            if len(paths) >= 3000 or classify([("M", p) for pair in paths for p in pair if p])["control_plane"]:
+                changes.append(f"#{number}")
+        return "Review merged factory guardrail changes: " + ", ".join(changes) + "." if changes else None
+    except (RuntimeError, ValueError, KeyError):
+        query = urlencode({"q": f"is:pr {search}"})
+        return f"Guardrail lookup was incomplete. [Check this week's merges](https://github.com/{repo}/pulls?{query})."
+
+
+def digest(repo, links, expiry, today, guardrails=None):
+    base = f"https://github.com/{repo}"
+    query = "q=is%3Aopen+label%3Aneeds%3Adecision"
+    lines = [f"Open decisions awaiting your reply: [issues]({base}/issues?{query}) and "
+             f"[pull requests]({base}/pulls?{query})."]
+    if guardrails:
+        lines.append(guardrails)
     if links:
         lines.append("Review the proposed fixes and submit the ideas you want planned: " +
                      ", ".join(f"#{n}" for n in sorted(links)) + ".")
@@ -146,7 +173,9 @@ def main():
         return
     comments = api(f"repos/{repo}/issues/{number}/comments?per_page=100", paginate=True)
     marker, comment, records = ledger(comments, day)
-    records[str(day)] = collect(repo, day)
+    sample = collect(repo, day)
+    previous = records.get(str(day), {})
+    records[str(day)] = {k: v if v is not None else previous.get(k) for k, v in sample.items()}
     save_comment(repo, number, comment, marker + "\n" + json.dumps(records, sort_keys=True, allow_nan=False) + "\n-->")
     if os.environ.get("WEEKLY_RETRO") == "true":
         expiry = expiry_date(os.environ["ASSIGNMENT_EXPIRY"])
@@ -156,7 +185,7 @@ def main():
         links = publish_proposals(repo, records, sunday, now)
         marker = f"<!-- factory-digest:v1 {week(sunday)} -->"
         save_comment(repo, number, marked_comment(comments, marker),
-                     marker + "\n" + digest(repo, links, expiry, today))
+                     marker + "\n" + digest(repo, links, expiry, today, guardrail_reviews(repo, sunday)))
 
 
 if __name__ == "__main__":

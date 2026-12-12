@@ -51,7 +51,7 @@ class MetricsTests(unittest.TestCase):
         runs = [
             run(1, "ci.yml", "pull_request"), run(2, "ci-ios.yml"), run(3, "other.yml"),
             run(4, "factory-planner.lock.yml", event="issues", sha="b"*40),
-            run(5, "unsigned-build.yml", branch="main", sha="c"*40),
+            run(5, "ci-ios.yml", branch="main", sha="c"*40),
             run(6, "ci.yml", branch="main", sha="c"*40, conclusion="failure"),
             run(7, "factory-auto-merge.yml", branch="main", sha="c"*40, conclusion="startup_failure"),
             run(8, "ci.yml", "pull_request", sha="d"*40),
@@ -60,7 +60,7 @@ class MetricsTests(unittest.TestCase):
                 2: [job(20, "ci-ios", "xcode-27", wait=8, conclusion="failure")],
                 3: [job(30, "ci-ios", "ubuntu-24.04", conclusion="failure")],
                 4: [job(40, "activation", "ubuntu-slim")],
-                5: [job(50, "build", "macos-26", wait=2)],
+                5: [job(50, "ci-ios", "macos-26", wait=2)],
                 8: [job(80, "ci-preflight", "ubuntu-24.04", conclusion="failure")]}
         result, requested = self.collect(runs, jobs)
         self.assertEqual(result, {"startup_failures": 1, "red_main": 1, "red_rounds": 1,
@@ -99,7 +99,17 @@ class MetricsTests(unittest.TestCase):
         windows = [parse_qs(urlsplit(call.args[0]).query)["created"][0] for call in fetch.call_args_list]
         self.assertEqual(windows[1:], ["2026-12-10T00:00:00Z..2026-12-10T11:59:59Z",
                                        "2026-12-10T12:00:00Z..2026-12-10T23:59:59Z"])
-        self.assertEqual((result["startup_failures"], result["red_main"]), (1, 0))
+        self.assertEqual((result["startup_failures"], result["red_main"]), (1, None))
+
+    def test_red_main_requires_both_paths_for_every_observed_push_sha(self):
+        runs = [run(1, "ci.yml", branch="main"), run(2, "ci-ios.yml", branch="main")]
+        jobs = {2: [job(2, "ci-ios", "macos-26")]}
+        result, _ = self.collect(runs, jobs)
+        self.assertEqual(result["red_main"], 0)
+        for path in ("ci.yml", "release.yml"):
+            with self.subTest(path=path):
+                result, _ = self.collect(runs + [run(3, path, branch="main", sha="b"*40)], jobs)
+                self.assertIsNone(result["red_main"])
 
     def test_incomplete_listing_never_publishes_partial_totals(self):
         with patch.object(metrics, "_page", return_value=(2, [run(1, "ci.yml")])):
@@ -128,3 +138,14 @@ class MetricsTests(unittest.TestCase):
         runs.append(run(2, "ci.yml"))
         result, _ = self.collect(runs, {1: [], 2: [job(2, "ci-core", "ubuntu-24.04", conclusion="failure")]})
         self.assertEqual(result["red_rounds"], 1)
+
+    def test_unfinished_runs_never_publish_partial_platform_minutes(self):
+        cases = [
+            ("ci-ios.yml", "pull_request", [], (0, None)),
+            ("factory-planner.lock.yml", "issues", [job(1, "activation", "ubuntu-slim")], (None, 0)),
+            ("mixed.yml", "pull_request", [job(1, "build", "ubuntu-24.04")], (None, None)),
+        ]
+        for path, event, jobs, expected in cases:
+            with self.subTest(path=path):
+                result, _ = self.collect([run(1, path, event, conclusion=None)], {1: jobs})
+                self.assertEqual((result["linux_actions_min"], result["macos_actions_min"]), expected)

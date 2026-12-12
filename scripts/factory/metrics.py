@@ -17,6 +17,7 @@ LINUX_ONLY = {WORKFLOWS + name for name in (
     "factory-dependabot.yml", "factory-planner.lock.yml", "factory-retro.yml",
     "factory-watchdog.yml", "release.yml",
 )}
+MACOS_ONLY = {WORKFLOWS + name for name in ("ci-ios.yml", "codeql-swift-shadow.yml")}
 PLANNER = WORKFLOWS + "factory-planner.lock.yml"
 RED = {"failure", "startup_failure", "timed_out", "action_required"}
 KEYS = ("startup_failures", "red_main", "red_rounds", "macos_queue_wait_min",
@@ -81,6 +82,31 @@ def _platform(labels):
     return None
 
 
+def _action_keys(path):
+    if path in LINUX_ONLY:
+        return ("linux_actions_min",)
+    if path in MACOS_ONLY:
+        return ("macos_actions_min",)
+    return ("linux_actions_min", "macos_actions_min")
+
+
+def _red_main(main):
+    coverage = {}
+    failures = 0
+    for r in main:
+        if r["event"] != "push":
+            continue
+        if not r["head_sha"]:
+            return None
+        paths = coverage.setdefault(r["head_sha"], set())
+        if r["path"] in REQUIRED:
+            if r["conclusion"] not in RED | {"success"}:
+                return None
+            paths.add(r["path"])
+            failures += r["conclusion"] in RED
+    return failures if coverage and all(paths == REQUIRED.keys() for paths in coverage.values()) else None
+
+
 def collect(repo, day):
     """Count runs created on day; PR attribution uses head SHAs observed on that day's PR runs."""
     if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo) or any(
@@ -95,12 +121,10 @@ def collect(repo, day):
         return dict.fromkeys(KEYS)
     pr_shas = {r["head_sha"] for r in runs if r["event"] == "pull_request" and r["head_sha"]}
     main = [r for r in runs if r["head_branch"] == "main" and r["event"] != "pull_request"]
-    pushes = [r for r in main if r["event"] == "push" and r["path"] in REQUIRED]
     result["startup_failures"] = sum(r["conclusion"] == "startup_failure" for r in main)
     if any(not r["conclusion"] for r in main):
         result["startup_failures"] = None
-    result["red_main"] = (sum(r["conclusion"] in RED for r in pushes)
-                          if pushes and all(r["conclusion"] in RED | {"success"} for r in pushes) else None)
+    result["red_main"] = _red_main(main)
 
     failed, unresolved, waits, gaps = set(), set(), [], set()
     totals = {"linux": 0.0, "macos": 0.0}
@@ -110,14 +134,14 @@ def collect(repo, day):
         actions = pr or path == PLANNER
         if not actions and path in LINUX_ONLY:
             continue
+        if actions and not r["conclusion"]:
+            gaps.update(_action_keys(path))
         endpoint = f"repos/{repo}/actions/runs/{r['id']}/jobs?filter=all"
         try:
             jobs = _rows(endpoint, JOB_FIELDS, _page(endpoint, JOB_FIELDS, 1))
         except (RuntimeError, ValueError, KeyError):
             if actions:
-                gaps.add("linux_actions_min")
-                if path not in LINUX_ONLY:
-                    gaps.add("macos_actions_min")
+                gaps.update(_action_keys(path))
             if path not in LINUX_ONLY:
                 gaps.add("macos_queue_wait_min")
             if pr and path in REQUIRED:
@@ -136,9 +160,7 @@ def collect(repo, day):
             platform = _platform(job.get("labels"))
             if actions:
                 if not platform:
-                    gaps.add("linux_actions_min")
-                    if path not in LINUX_ONLY:
-                        gaps.add("macos_actions_min")
+                    gaps.update(_action_keys(path))
                 elif platform in totals:
                     duration = _minutes(job, "started_at", "completed_at")
                     if duration is None:

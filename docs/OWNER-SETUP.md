@@ -68,8 +68,9 @@ and [inference](https://github.github.com/gh-aw/reference/auth/#copilot_github_t
 
 Set the repository Actions variable `FACTORY_CONTROLS_ISSUE` to the number
 of an open controls issue and subscribe to it. On Mondays the digest links
-open decisions and any proposed fixes. Follow a proposal's idea-form link
-to send it to the planner. Close the proposal after submitting or declining it.
+open decisions, merged guardrail changes and any proposed fixes. Follow a
+proposal's idea-form link to send it to the planner. Close the proposal
+after submitting or declining it.
 
 The first assignment token expires on 2027-01-11. Set a private calendar
 reminder to renew it before then. After each renewal, replace the secret in

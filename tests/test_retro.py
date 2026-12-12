@@ -84,7 +84,8 @@ class RetroTests(unittest.TestCase):
         with patch.dict("os.environ", GH_REPO=repo, FACTORY_CONTROLS_ISSUE=str(number),
                         ASSIGNMENT_EXPIRY="2027-01-11", WEEKLY_RETRO="true"), \
                 patch.object(retro, "datetime", wraps=datetime) as clock, \
-                patch.object(retro, "collect", return_value=ROW), patch.object(retro, "api", side_effect=api), \
+                patch.object(retro, "collect", side_effect=[ROW, dict.fromkeys(ROW)]), \
+                patch.object(retro, "guardrail_reviews", return_value=None), patch.object(retro, "api", side_effect=api), \
                 patch.object(retro, "run", side_effect=write) as writes:
             clock.now.return_value = NOW
             retro.main()
@@ -96,6 +97,7 @@ class RetroTests(unittest.TestCase):
         self.assertIn("2026-W53", comments[-1]["body"])
         self.assertIn("2027-01-11", comments[-1]["body"])
         self.assertIn("is%3Aopen+label%3Aneeds%3Adecision", comments[-1]["body"])
+        self.assertIn("/pulls?q=is%3Aopen+label%3Aneeds%3Adecision", comments[-1]["body"])
         self.assertNotIn("red_rounds", comments[-1]["body"])
 
     def test_invalid_expiry_never_echoed(self):
@@ -120,6 +122,18 @@ class RetroTests(unittest.TestCase):
         comment = {"user": {"id": retro.BOT_ID}, "body": marker + "\n" + json.dumps(record) + "\n-->"}
         with self.assertRaises(ValueError):
             retro.ledger([comment], SUNDAY)
+
+    def test_guardrail_review_includes_rename_source_without_disclosing_paths(self):
+        with patch.object(retro, "run", side_effect=[
+                '[{"number":7},{"number":8}]', '[["ordinary.txt","scripts/factory/moved.py"]]',
+                '[["README.md",null]]']) as read:
+            text = retro.guardrail_reviews("sample/repo", SUNDAY)
+        self.assertIn("merged:2026-12-28..2027-01-03 base:main", read.call_args_list[0].args)
+        self.assertEqual(text, "Review merged factory guardrail changes: #7.")
+
+    def test_guardrail_lookup_failure_links_to_merged_prs(self):
+        with patch.object(retro, "run", side_effect=RuntimeError()):
+            self.assertIn("Check this week's merges", retro.guardrail_reviews("sample/repo", SUNDAY))
 
 
 if __name__ == "__main__":
