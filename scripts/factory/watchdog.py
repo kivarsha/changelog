@@ -1,0 +1,318 @@
+"""Reconcile stalled factory work using live GitHub state."""
+
+from datetime import datetime, timedelta, timezone
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+from urllib.parse import quote
+
+
+BOT_ID = 41898282
+COPILOT_ID = 198982749
+DEPENDABOT_ID = 49699333
+OWNER_MARKER = "<!-- factory-watchdog:owner:v1 -->"
+REPORT_MARKER = "<!-- factory-watchdog:report:v1 -->"
+STATE_MARKER = "<!-- factory-watchdog:state:v1 "
+PROBE_MARKER = "<!-- factory-watchdog:probe:v1 -->"
+REQUIRED_CHECKS = {"ci-core", "ci-ios"}
+
+
+def timestamp(value):
+    return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
+def age(now, value):
+    return now - timestamp(value)
+
+
+def metric(action, number=None):
+    event = {"version": 1, "action": action, "time": datetime.now(timezone.utc).isoformat()}
+    if number is not None:
+        event["number"] = number
+    print("factory-metric:v1 " + json.dumps(event, sort_keys=True), flush=True)
+
+
+def run(*args, allowed=(0,)):
+    result = subprocess.run(["gh", *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    if result.returncode not in allowed:
+        raise RuntimeError(f"GitHub operation failed: {args[0]}")
+    return result.stdout
+
+
+def api(path, *, paginate=False):
+    args = ["api"]
+    if paginate:
+        args += ["--paginate", "--slurp"]
+    value = json.loads(run(*args, path))
+    if paginate:
+        if not isinstance(value, list) or not all(isinstance(page, list) for page in value):
+            raise ValueError("invalid paginated response")
+        return [entry for page in value for entry in page]
+    return value
+
+
+def write(path, *args):
+    run("api", "--method", "POST", path, *args)
+
+
+def safe_branch(name):
+    return bool(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]*", name)) and name not in {"main", "factory-assets"}
+
+
+def trusted_pull(pull, repo, allowed):
+    author = pull["user"]
+    return (
+        pull["state"] == "open" and pull["base"]["ref"] == "main" and
+        pull["head"]["repo"] is not None and pull["head"]["repo"]["full_name"] == repo and
+        (author["login"] in allowed or author["id"] in {COPILOT_ID, DEPENDABOT_ID, BOT_ID})
+    )
+
+
+def check_state(number):
+    result = subprocess.run(
+        ["gh", "pr", "checks", str(number), "--repo", os.environ["GH_REPO"], "--required",
+         "--json", "name,state,completedAt"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+    )
+    if result.returncode == 1 and not result.stdout and "no checks reported" in result.stderr:
+        return "unknown", None
+    if result.returncode not in (0, 1, 8):
+        raise RuntimeError("GitHub check inspection failed")
+    checks = json.loads(result.stdout)
+    names = {check["name"] for check in checks}
+    if not REQUIRED_CHECKS <= names:
+        return "unknown", None
+    required = [check for check in checks if check["name"] in REQUIRED_CHECKS]
+    failures = [check for check in required if check["state"] in {"FAILURE", "ERROR", "TIMED_OUT", "ACTION_REQUIRED"}]
+    if failures:
+        times = [check.get("completedAt") for check in failures]
+        if not all(value and not value.startswith("0001-") for value in times):
+            return "unknown", None
+        return "red", max(times)
+    return ("green", None) if all(check["state"] == "SUCCESS" for check in required) else ("unknown", None)
+
+
+def owner_ping_recent(comments, now):
+    return any(comment["user"]["id"] == BOT_ID and OWNER_MARKER in comment.get("body", "") and
+               age(now, comment["created_at"]) < timedelta(days=1) for comment in comments)
+
+
+def stalled(pull, checks, red_since, now):
+    if not pull["draft"] and checks != "red":
+        return False
+    if age(now, pull["updated_at"]) < timedelta(hours=2):
+        return False
+    if not pull["draft"] and (red_since is None or age(now, red_since) < timedelta(hours=2)):
+        return False
+    return True
+
+
+def unchanged(repo, pull):
+    current = api(f"repos/{repo}/pulls/{pull['number']}")
+    return (current["state"] == "open" and current["head"]["sha"] == pull["head"]["sha"] and
+            current["updated_at"] == pull["updated_at"])
+
+
+def process_branches(repo):
+    found = {}
+    pulls = api(f"repos/{repo}/pulls?state=all&per_page=100", paginate=True)
+    existing = {pull["head"]["ref"] for pull in pulls if pull["head"]["repo"] and
+                pull["head"]["repo"]["full_name"] == repo}
+    branches = api(f"repos/{repo}/branches?per_page=100", paginate=True)
+    for branch in branches:
+        name, sha = branch["name"], branch["commit"]["sha"]
+        if not safe_branch(name) or name in existing:
+            continue
+        encoded = quote(name, safe="")
+        comparison = api(f"repos/{repo}/compare/main...{encoded}")
+        if comparison["ahead_by"] < 1:
+            continue
+        live = api(f"repos/{repo}/branches/{encoded}")
+        if live["commit"]["sha"] != sha:
+            continue
+        found[f"branch:{name}"] = {"fingerprint": sha, "text": f"- Branch: `{name}`"}
+    return found
+
+
+def process_pulls(repo, allowed, now):
+    found = {}
+    pulls = api(f"repos/{repo}/pulls?state=open&base=main&per_page=100", paginate=True)
+    dispatch_merge = False
+    for pull in pulls:
+        if (not trusted_pull(pull, repo, allowed) or
+                any(label["name"] == "factory:halt" for label in pull["labels"])):
+            continue
+        number = pull["number"]
+        checks, red_since = ("unknown", None) if pull["draft"] else check_state(number)
+        if checks == "green" and not pull["draft"] and pull.get("auto_merge") is None:
+            dispatch_merge = True
+        if not stalled(pull, checks, red_since, now) or not unchanged(repo, pull):
+            continue
+        fingerprint = hashlib.sha256(
+            (pull["head"]["sha"] + pull["updated_at"]).encode()
+        ).hexdigest()
+        reason = "draft" if pull["draft"] else "red checks"
+        found[f"pr:{number}"] = {"fingerprint": fingerprint, "text": f"- #{number}: {reason}"}
+    if dispatch_merge:
+        run("workflow", "run", "factory-auto-merge.yml", "--repo", repo, "--ref", "main")
+        metric("merge_reconcile_requested")
+    return found
+
+
+def report_state(body):
+    match = re.search(re.escape(STATE_MARKER) + r"(\{[^\n]*\}) -->", body)
+    if not match:
+        raise ValueError("missing report state")
+    state = json.loads(match.group(1))
+    if not isinstance(state, dict):
+        raise ValueError("invalid report state")
+    for key, entry in state.items():
+        if (not isinstance(key, str) or not isinstance(entry, dict) or
+                not isinstance(entry.get("fingerprint"), str) or
+                not isinstance(entry.get("since"), str)):
+            raise ValueError("invalid report entry")
+        timestamp(entry["since"])
+    return state
+
+
+def process_report(repo, found, now):
+    issues = api(f"repos/{repo}/issues?state=open&per_page=100", paginate=True)
+    reports = [issue for issue in issues if "pull_request" not in issue and
+               issue["user"]["id"] == BOT_ID and REPORT_MARKER in (issue.get("body") or "")]
+    if len(reports) > 1:
+        raise ValueError("multiple watchdog reports")
+    report = reports[0] if reports else None
+    if not report and not found:
+        return
+    previous = report_state(report["body"]) if report else {}
+    state = {}
+    for key, item in sorted(found.items()):
+        old = previous.get(key, {})
+        since = old.get("since") if old.get("fingerprint") == item["fingerprint"] else None
+        state[key] = {"fingerprint": item["fingerprint"], "since": since or now.isoformat()}
+    visible = {
+        key for key, entry in state.items()
+        if not key.startswith("branch:") or age(now, entry["since"]) >= timedelta(minutes=30)
+    }
+    lines = [found[key]["text"] for key in sorted(visible)] or ["No stalled work."]
+    body = (REPORT_MARKER + "\n" + STATE_MARKER + json.dumps(state, sort_keys=True) +
+            " -->\n\n" + "\n".join(lines))
+    if not report:
+        labels = api(f"repos/{repo}/labels?per_page=100", paginate=True)
+        if not any(label["name"] == "factory:stalled" for label in labels):
+            run("label", "create", "factory:stalled", "--repo", repo, "--color", "b60205")
+            metric("stalled_label_created")
+        output = run("api", "--method", "POST", f"repos/{repo}/issues",
+                     "-f", "title=Factory stalled work", "-f", f"body={body}",
+                     "-f", "labels[]=factory:stalled")
+        number = json.loads(output)["number"]
+        metric("report_created", number)
+    else:
+        number = report["number"]
+        if "factory:stalled" not in {label["name"] for label in report["labels"]}:
+            write(f"repos/{repo}/issues/{number}/labels", "-f", "labels[]=factory:stalled")
+            metric("report_labeled", number)
+        if report["body"] != body:
+            run("api", "--method", "PATCH", f"repos/{repo}/issues/{number}", "-f", f"body={body}")
+            metric("report_updated", number)
+    if any(age(now, state[key]["since"]) >= timedelta(hours=2, minutes=30 if key.startswith("branch:") else 0)
+           for key in visible):
+        since = quote((now - timedelta(days=1)).isoformat(), safe="")
+        comments = api(f"repos/{repo}/issues/comments?since={since}&per_page=100", paginate=True)
+        if not owner_ping_recent(comments, now):
+            write(f"repos/{repo}/issues/{number}/comments", "-f",
+                  f"body=@kivarsha Please check the stalled work listed above. {OWNER_MARKER}")
+            metric("owner_notified", number)
+
+
+def label_since(repo, number, name):
+    events = api(f"repos/{repo}/issues/{number}/events?per_page=100", paginate=True)
+    times = [event["created_at"] for event in events if event["event"] == "labeled" and
+             event.get("label") and event["label"]["name"] == name]
+    if not times:
+        raise ValueError("missing label event")
+    return max(times)
+
+
+def process_issues(repo, now, assign_enabled):
+    if assign_enabled:
+        ideas = api(f"repos/{repo}/issues?state=open&labels=plan%3Aposted&per_page=100", paginate=True)
+        for issue in ideas:
+            labels = {label["name"] for label in issue["labels"]}
+            if ("pull_request" in issue or issue["assignees"] or
+                    labels & {"needs:decision", "factory:halt", "factory:rejected"}):
+                continue
+            if age(now, label_since(repo, issue["number"], "plan:posted")) >= timedelta(hours=1):
+                run("workflow", "run", "factory-assign.yml", "--repo", repo, "--ref", "main")
+                metric("assignment_reconcile_requested", issue["number"])
+                break
+    decisions = api(f"repos/{repo}/issues?state=open&labels=needs%3Adecision&per_page=100", paginate=True)
+    for issue in decisions:
+        if "pull_request" not in issue and age(now, label_since(repo, issue["number"], "needs:decision")) >= timedelta(hours=48):
+            run("workflow", "run", "factory-decisions.yml", "--repo", repo, "--ref", "main")
+            metric("decision_reconcile_requested", issue["number"])
+            break
+
+
+def probe_copilot(repo, value):
+    if os.environ.get("GITHUB_ACTOR") != "kivarsha" or not re.fullmatch(r"[1-9][0-9]*", value):
+        raise ValueError("invalid probe dispatch")
+    number = int(value)
+    pull = api(f"repos/{repo}/pulls/{number}")
+    labels = {label["name"] for label in pull["labels"]}
+    if not (pull["state"] == "open" and pull["draft"] and
+            pull["user"]["login"] == "kivarsha" and pull["base"]["ref"] == "main" and
+            pull["head"]["repo"] is not None and pull["head"]["repo"]["full_name"] == repo and
+            "factory:halt" in labels and PROBE_MARKER in (pull.get("body") or "")):
+        raise ValueError("invalid probe pull request")
+    comments = api(f"repos/{repo}/issues/{number}/comments?per_page=100", paginate=True)
+    if any(comment["user"]["id"] == BOT_ID and PROBE_MARKER in comment.get("body", "")
+           for comment in comments):
+        return
+    body = "@copilot Synthetic trigger test: reply TEST_ACK and do not change files. " + PROBE_MARKER
+    write(f"repos/{repo}/issues/{number}/comments", "-f", f"body={body}")
+    metric("copilot_probe", number)
+
+
+def main():
+    repo = os.environ["GH_REPO"]
+    probe = os.environ.get("FACTORY_PROBE_PR", "")
+    if probe:
+        probe_copilot(repo, probe)
+        return
+    allowed = json.loads(os.environ["FACTORY_ALLOWED_AUTHORS"])
+    if not isinstance(allowed, list) or not allowed or not all(isinstance(user, str) for user in allowed):
+        raise ValueError("invalid author allowlist")
+    now = datetime.now(timezone.utc)
+    failures = []
+    found = {}
+    for name, operation, args in (
+        ("branches", process_branches, (repo,)),
+        ("pull requests", process_pulls, (repo, set(allowed), now)),
+        ("issues", process_issues, (repo, now, os.environ.get("FACTORY_ASSIGN_ENABLED") == "true")),
+    ):
+        try:
+            result = operation(*args)
+            if name != "issues":
+                found.update(result)
+        except (KeyError, OSError, TypeError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+            print(f"Watchdog {name} failed: {type(error).__name__}", file=sys.stderr)
+            failures.append(name)
+    if not any(name in failures for name in ("branches", "pull requests")):
+        try:
+            process_report(repo, found, now)
+        except (KeyError, OSError, TypeError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+            print(f"Watchdog report failed: {type(error).__name__}", file=sys.stderr)
+            failures.append("report")
+    if failures:
+        raise RuntimeError("watchdog reconciliation incomplete")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (KeyError, OSError, TypeError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+        print(f"Watchdog failed: {type(error).__name__}", file=sys.stderr)
+        sys.exit(1)

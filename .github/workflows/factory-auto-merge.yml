@@ -5,6 +5,7 @@ on:
     types: [completed]
   schedule:
     - cron: "*/15 * * * *"
+  workflow_dispatch:
 
 permissions: {}
 
@@ -35,7 +36,7 @@ jobs:
                 numbers="$(gh api --paginate "repos/$GH_REPO/commits/$RUN_SHA/pulls" --jq '.[].number' | sort -nu)"
               fi
               ;;
-            schedule)
+            schedule|workflow_dispatch)
               numbers="$(gh api --paginate "repos/$GH_REPO/pulls?state=open&base=main&per_page=100" --jq '.[].number')"
               ;;
             *)
