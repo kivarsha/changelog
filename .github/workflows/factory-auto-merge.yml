@@ -53,22 +53,8 @@ jobs:
           ALLOWED_AUTHORS: ${{ vars.FACTORY_ALLOWED_AUTHORS || '["kivarsha"]' }}
         run: |
           set -euo pipefail
-          case "$EVENT_NAME" in
-            workflow_run)
-              [[ "$RUN_SHA" =~ ^[0-9a-f]{40}$ ]]
-              numbers="$(jq -r '.workflow_run.pull_requests[]?.number // empty' "$GITHUB_EVENT_PATH" | sort -nu)"
-              if [ -z "$numbers" ]; then
-                numbers="$(gh api --paginate "repos/$GH_REPO/commits/$RUN_SHA/pulls" --jq '.[].number' | sort -nu)"
-              fi
-              ;;
-            schedule|workflow_dispatch)
-              numbers="$(gh api --paginate "repos/$GH_REPO/pulls?state=open&base=main&per_page=100" --jq '.[].number')"
-              ;;
-            *)
-              echo "::error::Unsupported trigger."
-              exit 1
-              ;;
-          esac
+          # A newer pending run can replace an older one, so every wakeup sweeps all open PRs.
+          numbers="$(gh api --paginate "repos/$GH_REPO/pulls?state=open&base=main&per_page=100" --jq '.[].number')"
 
           merge_or_closed() {
             if gh pr merge "$number" --repo "$GH_REPO" "$@"; then
@@ -164,14 +150,10 @@ jobs:
             if [ "$(jq -r '.state == "open" and .base.ref == "main"' <<<"$pull")" != true ]; then
               continue
             fi
-            if [ "$EVENT_NAME" = workflow_run ] &&
-               [ "$(jq -r '.head.sha' <<<"$pull")" != "$RUN_SHA" ]; then
-              echo "PR #$number has advanced beyond this CI run; skipping."
-              continue
-            fi
             checked_sha="$(jq -r '.head.sha' <<<"$pull")"
             [[ "$checked_sha" =~ ^[0-9a-f]{40}$ ]]
-            if [ "$EVENT_NAME" = workflow_run ] && [ "$RUN_CONCLUSION" != success ]; then
+            if [ "$EVENT_NAME" = workflow_run ] && [ "$RUN_SHA" = "$checked_sha" ] &&
+               [ "$RUN_CONCLUSION" != success ]; then
               if jq -e '.auto_merge != null' <<<"$pull" >/dev/null; then merge_or_closed --disable-auto; fi
               continue
             fi
