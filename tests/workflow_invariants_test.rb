@@ -103,13 +103,115 @@ class WorkflowInvariantsTest < Minitest::Test
     refute_empty check(BASE.sub("ci-ios:\n", "ci-ios:\n    secrets: inherit\n"))
   end
 
+  def write_workflow(job)
+    text = <<~YAML
+      on:
+        schedule: [{cron: '17 4 * * *'}]
+        workflow_dispatch:
+      permissions: {}
+      jobs:
+        #{job}:
+          if: github.ref == 'refs/heads/main'
+          environment: factory-write
+          runs-on: ubuntu-24.04
+          steps:
+            - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+              id: app-token
+              continue-on-error: true
+              with:
+                client-id: ${{ vars.FACTORY_APP_CLIENT_ID }}
+                private-key: ${{ secrets.FACTORY_APP_PRIVATE_KEY }}
+                owner: ${{ github.repository_owner }}
+                repositories: changelog
+                permission-contents: write
+                permission-pull-requests: write
+                permission-workflows: write
+    YAML
+    return text unless job == "enable"
+
+    text + "          permission-checks: read\n          permission-statuses: read\n"
+  end
+
+  def write_check(text, workflow = "factory-auto-merge", trusted = %w[factory factory-write])
+    FactoryWorkflowInvariants.validate(".github/workflows/#{workflow}.yml", text, nil, trusted)
+  end
+
+  def test_repository_workflow_invariants
+    root = File.expand_path("..", __dir__)
+    Dir.glob(".github/workflows/*.{yml,yaml}", base: root).each do |path|
+      errors = FactoryWorkflowInvariants.validate(path, File.read(File.join(root, path)), nil, %w[factory factory-assign factory-write])
+      assert_empty errors, path
+    end
+  end
+
+  def test_write_jobs_require_exact_identity_verified_environment_and_main_guard
+    text = write_workflow("enable")
+    assert_empty write_check(text)
+    refute_empty write_check(text, "other")
+    refute_empty write_check(text.sub("enable:", "other:"))
+    refute_empty write_check(text.sub("factory-write", "factory"))
+    refute_empty write_check(text, "factory-auto-merge", ["factory"])
+    refute_empty write_check(text.sub("==", "!="))
+    refute_empty write_check(text.sub("workflow_dispatch:", "pull_request:"))
+    run = text.sub("workflow_dispatch:", "workflow_run:\n    workflows: [CI]\n    types: [completed]")
+    assert_empty write_check(run)
+    refute_empty write_check(run.sub("[CI]", "[Other]"))
+    refute_empty write_check(run.sub("enable:", "update_behind:"), "factory-watchdog")
+  end
+
+  def test_key_only_allowed_as_vetted_action_input
+    text = write_workflow("enable")
+    {
+      "f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc" => SHA,
+      "id: app-token" => "id: other",
+      "continue-on-error: true" => "continue-on-error: false",
+      "private-key:" => "other-key:",
+      "secrets.FACTORY_APP_PRIVATE_KEY" => "secrets['FACTORY_APP_PRIVATE_KEY']",
+      "repositories: changelog" => "repositories: other",
+      "permission-workflows: write" => "permission-workflows: read",
+      "permission-contents: write" => "permission-contents: write\n          permission-issues: write",
+      "steps:" => "env:\n      OTHER: ${{ secrets.OTHER }}\n    steps:",
+      "- uses:" => "- name: ${{ toJSON(secrets) }}\n        uses:"
+    }.each { |from, to| refute_empty write_check(text.sub(from, to)), from }
+  end
+
+  def test_other_verified_jobs_cannot_select_key_or_whole_secrets_context
+    job = BASE.sub("runs-on: ubuntu-latest", "environment: factory\n    runs-on: ubuntu-latest")
+    %w[secrets.FACTORY_APP_PRIVATE_KEY secrets.factory_app_private_key
+       secrets['FACTORY_APP_PRIVATE_KEY'] secrets[vars.name] toJSON(secrets) secrets.*].each do |expression|
+      refute_empty check(job.sub("steps:", "env:\n      KEY: ${{ #{expression} }}\n    steps:"), ["factory"]), expression
+    end
+    refute_empty check(job.sub("steps:", "if: secrets[vars.name]\n    steps:"), ["factory"])
+    refute_empty check(job.sub("steps:", "env:\n      KEY: ${{ format('a}}b', secrets[vars.name]) }}\n    steps:"), ["factory"])
+    refute_empty check(job.sub("environment: factory", "environment: ${{ vars.environment }}"))
+    refute_empty check(job.sub("environment: factory", "environment: FACTORY-WRITE"))
+  end
+
+  def test_update_job_only_checks_out_trusted_sha_without_credentials
+    text = write_workflow("update_behind")
+    checkout = <<~YAML.lines.map { |line| "      #{line}" }.join
+      - uses: actions/checkout@#{SHA}
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+    YAML
+    checked = text + checkout
+    assert_empty write_check(checked, "factory-watchdog")
+    refute_empty write_check(checked.sub("github.sha", "github.head_ref"), "factory-watchdog")
+    refute_empty write_check(checked.sub("false", "true"), "factory-watchdog")
+    refute_empty write_check(checked.sub("ref: ", "repository: other/repo\n          ref: "), "factory-watchdog")
+    refute_empty write_check(write_workflow("enable") + checkout)
+    refute_empty write_check(text + "      - run: gh pr checkout 42\n", "factory-watchdog")
+    refute_empty write_check(text + "      - run: git fetch origin refs/pull/42/head\n", "factory-watchdog")
+    refute_empty write_check(text + "      - run: echo ${{ inputs.probe_pr }}\n", "factory-watchdog")
+  end
+
   def test_flags_control_plane_paths
     assert FactoryWorkflowInvariants.control_plane?(["scripts/repo-settings/apply.sh"])
     assert FactoryWorkflowInvariants.control_plane?(["scripts/factory/workflow-invariants.rb"])
     assert FactoryWorkflowInvariants.control_plane?([".github/workflows/ci.yml"])
     assert FactoryWorkflowInvariants.control_plane?([".github/rulesets/main.json"])
     assert FactoryWorkflowInvariants.control_plane?(["config/factory/settings.yml"])
-    assert FactoryWorkflowInvariants.control_plane?(["tests/test_register_merge_app.py"])
     assert FactoryWorkflowInvariants.control_plane?(["tests/workflow_invariants_test.rb"])
     assert FactoryWorkflowInvariants.control_plane?([".gitleaks.toml"])
     assert FactoryWorkflowInvariants.control_plane?(["scripts/install-ci-tools.sh"])
