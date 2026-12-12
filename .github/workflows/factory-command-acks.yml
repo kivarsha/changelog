@@ -66,8 +66,9 @@ jobs:
             echo "::error::Multiple command acknowledgments exist."
             exit 1
           fi
-          if jq -en --argjson issue "$issue" --argjson pages "$pages" \
-            --argjson comment "$comment" --arg command "$command" '
+          if jq -en --slurpfile issue <(printf '%s' "$issue") --slurpfile pages <(printf '%s' "$pages") \
+            --slurpfile comment <(printf '%s' "$comment") --arg command "$command" '
+              $issue[0] as $issue | $pages[0] as $pages | $comment[0] as $comment |
               ($pages | add // []) as $comments |
               [$comments[] | select(.user.id == 41898282 and .created_at == .updated_at and
                 (.body | contains("Factory plan (v1)")))] as $plans |

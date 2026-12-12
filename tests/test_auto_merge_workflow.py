@@ -336,6 +336,14 @@ class AutoMergeWorkflowTests(unittest.TestCase):
                 "runs": RUNS + BOUND}
         return self.execute(pull or self.eligible_pull(), **(opts | options))
 
+    def test_large_rules_and_required_checks_do_not_overflow_argv(self):
+        names = [f"synthetic-{n:04d}-" + "x" * 100 for n in range(1200)]
+        checks = CHECKS + [{"name": name, "state": "SUCCESS"} for name in names]
+        runs = RUNS + [{"name": name, "status": "completed", "conclusion": "success", "app": {"id": 1}}
+                       for name in names]
+        self.assertEqual(self.execute(self.eligible_pull(), required=("ci-core", "ci-ios", *names),
+                                      checks=checks, runs=runs), (0, [ARM]))
+
     def test_only_complete_dedicated_app_pins_allow_enforcement(self):
         queued = self.eligible_pull(auto_merge={"enabled_by": {"login": "owner"}})
         self.assertEqual(self.hardened(queued, writer="124"), (0, [DISARM, ARM]))

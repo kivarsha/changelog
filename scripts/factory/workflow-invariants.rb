@@ -15,7 +15,7 @@ module FactoryWorkflowInvariants
   }.freeze
   # Review the entire inline job, including its inputs and entry conditions.
   ASSIGNMENT_JOBS = {
-    [".github/workflows/factory-assign.yml", "assign"] => "49fc45162cc8c714a0d05e1b915b41f1e396b8e94ee8b11d65587a8aa748ce1e",
+    [".github/workflows/factory-assign.yml", "assign"] => "430af51581a6129afd574745f62d3c39cbe99729da9aa6c90358cca0cf049f82",
     [".github/workflows/factory-canary.yml", "hashes"] => "9edec7411754eefc25a28586061b2ae929c90853f4c893929c33ef4044a7c384",
     [".github/workflows/factory-watchdog.yml", "nudge"] => "ad8575874176feece9866c8984679e42ae49304510c671f58373a63b01af2fb2"
   }.freeze
