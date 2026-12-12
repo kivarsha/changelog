@@ -141,6 +141,20 @@ retry planning, but prior decision brief blocks replanning, so old reply
 cannot authorize new plan. Then use new issue. Recovery still needs
 end-to-end test.
 
+One main-only assignment job handles planned issues and Dependabot majors.
+It counts live Copilot PRs and reserves capacity from assignment until the
+linked PR exists. Closed, parked and halted PRs do not occupy slots. The
+reservation stays if the source issue closes or parks before the PR exists;
+stop the task before removing its Copilot assignee. Dependabot triage records
+the approved major-update head so a stale label cannot authorize a new head.
+The queue uses creation time and holds the final slot for `factory:unblocker`
+or an issue named by a `Blocked by #N` line in an occupied PR. It compares
+backticked plan paths with live PR diffs (including renamed paths). A skip
+does not reset queue age. A no-secret workflow relays close and park events
+to the same queue sweep. If GitHub suppresses the event, such as for a PR
+with a merge conflict, dispatch the assigner or let scheduled reconciliation
+pick up the free slot.
+
 Actions has planned $50 monthly cap; AI and other usage need separate limits.
 Escalate unresolved decisions, failed security gates, suspected exposure,
 billing uncertainty to owner. Never assume alert is spending stop.
