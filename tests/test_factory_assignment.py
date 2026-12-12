@@ -7,6 +7,7 @@ import tempfile
 import unittest
 
 from tests.test_planner import example
+from tests.test_assignment_isolation import load_workflow
 
 
 WORKFLOW = Path(__file__).resolve().parents[1] / ".github/workflows/factory-assign.yml"
@@ -27,16 +28,31 @@ class AssignmentWorkflowTests(unittest.TestCase):
 
     def run_assignment(self, issue, comments, edited_at=None, missing_assignment=False,
                        sweep_failure=False, sweep_read_failure=False, expected_model="gpt-6.2-sol",
-                       missing_model=False, final_comments=None, final_issue=None):
+                       missing_model=False, final_comments=None, final_issue=None,
+                       queue=None, pulls=None, files=None, linked=None, passes=1,
+                       expected_order=None, limit=3, major=False, other_comments=None):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "issue.json").write_text(json.dumps(issue))
             (root / "comments.json").write_text(json.dumps([comments]))
+            if other_comments is not None:
+                (root / "other-comments.json").write_text(json.dumps([other_comments]))
             if final_comments is not None:
                 (root / "final-comments.json").write_text(json.dumps([final_comments]))
             if final_issue is not None:
                 (root / "final-issue.json").write_text(json.dumps(final_issue))
             (root / "edits.json").write_text(json.dumps({"data": {"repository": {"issue": {"lastEditedAt": edited_at}}}}))
+            if queue is None:
+                queue = [{"number": 7, "labels": [{"name": "plan:posted"}]}]
+                if sweep_failure or sweep_read_failure:
+                    queue.append(queue[0] | {"number": 8})
+            (root / "queue.json").write_text(json.dumps([queue]))
+            for pull in pulls or []:
+                (root / f"pull-{pull['number']}.json").write_text(json.dumps(pull))
+            (root / "pulls.json").write_text(json.dumps([pulls or []]))
+            for number, paths in (files or {}).items():
+                (root / f"files-{number}.json").write_text(json.dumps([[{"filename": path} for path in paths]]))
+            (root / "linked.json").write_text(json.dumps({"data": {"repository": {"issue": linked}}}))
             mock = root / "gh"
             mock.write_text(
                 "#!/bin/sh\n"
@@ -46,39 +62,60 @@ class AssignmentWorkflowTests(unittest.TestCase):
                 "mv \"$FIXTURE_ROOT/final-$1.json\" \"$FIXTURE_ROOT/$1.json\"; fi\n"
                 "}\n"
                 "case \"$*\" in\n"
-                "  *--input*) cat > \"$FIXTURE_ROOT/payload.json\"; touch \"$FIXTURE_ROOT/assigned\"; "
-                "case \"$*\" in *issues/8/assignees*) touch \"$FIXTURE_ROOT/second\"; "
-                "printf '%s\\n' '{\"assignees\":[{\"id\":198982749}]}' ;; "
-                "*) printf '%s\\n' \"$ASSIGNMENT_RESPONSE\" ;; esac ;;\n"
+                "  *--input*) number=${4%/assignees}; number=${number##*/}; "
+                "cat > \"$FIXTURE_ROOT/payload.json\"; echo \"$number\" >> \"$FIXTURE_ROOT/assigned\"; "
+                "if [ \"$number\" = 7 ]; then response=$ASSIGNMENT_RESPONSE; "
+                "else response='{\"assignees\":[{\"id\":198982749}]}'; fi; "
+                "jq --argjson n \"$number\" --argjson response \"$response\" "
+                "'map(map(if .number == $n then .assignees = $response.assignees else . end))' "
+                "\"$FIXTURE_ROOT/queue.json\" > \"$FIXTURE_ROOT/next.json\"; "
+                "mv \"$FIXTURE_ROOT/next.json\" \"$FIXTURE_ROOT/queue.json\"; echo \"$response\" ;;\n"
+                "  *graphql*closedByPullRequestsReferences*) read_fixture linked ;;\n"
                 "  *graphql*) cat \"$FIXTURE_ROOT/edits.json\" ;;\n"
+                "  *issues/8/comments?*) if [ -f \"$FIXTURE_ROOT/other-comments.json\" ]; then "
+                "read_fixture other-comments; else read_fixture comments; fi ;;\n"
                 "  *comments?*) read_fixture comments ;;\n"
-                "  *'issues?state=open'*) printf '%s\\n' '[[{\"number\":7},{\"number\":8}]]' ;;\n"
+                "  *'issues?state=all'*) read_fixture queue ;;\n"
+                "  *'issues?state=open'*) read_fixture queue ;;\n"
+                "  *'pulls?state=open'*) read_fixture pulls ;;\n"
+                "  *'/files?'*) number=${4%/files*}; read_fixture \"files-${number##*/}\" ;;\n"
+                "  *'/pulls/'*) read_fixture \"pull-${2##*/}\" ;;\n"
                 "  *issues/7*) if [ \"$READ_FAILURE\" = 1 ]; then exit 1; fi; read_fixture issue ;;\n"
-                "  *) cat \"$FIXTURE_ROOT/issue.json\" ;;\n"
+                "  *issues/8*|*issues/9*) read_fixture issue ;;\n"
+                "  *) exit 1 ;;\n"
                 "esac\n"
             )
             mock.chmod(0o755)
             env = os.environ | {
                 "PATH": f"{root}:{os.environ['PATH']}", "FIXTURE_ROOT": str(root),
                 "GH_REPO": "kivarsha/changelog",
-                "EVENT_NAME": "workflow_run" if sweep_failure or sweep_read_failure else "issue_comment",
-                "ISSUE_NUMBER": "7", "ALLOWED_AUTHORS": '["kivarsha"]',
+                "ASSIGN_LIMIT": str(limit), "ALLOWED_AUTHORS": '["kivarsha"]',
                 "IMPLEMENTER_MODEL": "" if missing_model else "gpt-6.2-sol",
                 "SENSITIVE_MODEL": "gpt-6.2-astra",
+                "DEPENDABOT_MODEL": "" if major and missing_model else "major-policy-model",
                 "READ_FAILURE": "1" if sweep_read_failure else "0",
                 "ASSIGNMENT_RESPONSE": json.dumps({"assignees": [] if missing_assignment or sweep_failure else [
                     {"id": 198982749, "login": "copilot-swe-agent[bot]"}]}),
             }
-            result = subprocess.run(["bash", "-c", self.script], env=env, capture_output=True, text=True)
-            if missing_assignment or sweep_failure or sweep_read_failure or missing_model:
-                self.assertNotEqual(result.returncode, 0)
-            else:
-                self.assertEqual(result.returncode, 0, result.stderr)
-            if sweep_failure or sweep_read_failure:
-                self.assertTrue((root / "second").exists())
+            for _ in range(passes):
+                result = subprocess.run(["bash", "-c", self.script], env=env, capture_output=True, text=True)
+                if missing_assignment or sweep_failure or sweep_read_failure or missing_model:
+                    self.assertNotEqual(result.returncode, 0)
+                else:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+            if sweep_failure:
+                expected_order = [7]
+            if sweep_read_failure:
+                expected_order = [8]
+            if expected_order is not None:
+                assigned = root / "assigned"
+                self.assertEqual([int(n) for n in assigned.read_text().splitlines()] if assigned.exists() else [],
+                                 expected_order)
             if (root / "assigned").exists():
                 payload = json.loads((root / "payload.json").read_text())
                 self.assertEqual(payload["agent_assignment"]["model"], expected_model)
+                if major:
+                    self.assertIn("Factory major review complete.", payload["agent_assignment"]["custom_instructions"])
             return (root / "assigned").exists()
 
     def fixture(self, decision=False):
@@ -102,6 +139,90 @@ class AssignmentWorkflowTests(unittest.TestCase):
             comments.append({"user": bot, "body": "<!-- factory-decision:v2:42 -->",
                              "created_at": "2026-01-02T00:00:00Z", "updated_at": "2026-01-02T00:00:00Z"})
         return issue, comments
+
+    def queue_item(self, number, *labels, **fields):
+        return {"number": number, "created_at": f"2026-01-{number:02d}T00:00:00Z",
+                "labels": [{"name": label} for label in (labels or ("plan:posted",))]} | fields
+
+    def copilot_pull(self, **fields):
+        return {"number": 10, "user": {"id": 198982749}, "labels": [],
+                "created_at": "2026-01-10T00:00:00Z"} | fields
+
+    def test_competing_triggers_share_lock_and_count_assignments_before_pr_creation(self):
+        workflow = load_workflow(WORKFLOW)
+        job = workflow["jobs"]["assign"]
+        self.assertEqual(job["concurrency"], {"group": "factory-assign", "cancel-in-progress": False})
+        self.assertEqual(job["steps"][0]["env"]["ASSIGN_LIMIT"], "${{ vars.FACTORY_MAX_IN_FLIGHT || '3' }}")
+        relay = load_workflow(WORKFLOW.with_name("factory-slot-signal.yml"))
+        self.assertEqual(relay["permissions"], {})
+        self.assertEqual(relay["on"]["pull_request"]["types"], ["closed", "labeled"])
+        self.assertIn(relay["name"], workflow["on"]["workflow_run"]["workflows"])
+        issue, comments = self.fixture()
+        queue = [self.queue_item(9), self.queue_item(8), self.queue_item(7)]
+        # Model two triggers taking the Actions lock in turn, before any PR appears.
+        self.run_assignment(issue, comments, queue=queue, limit=2, passes=2, expected_order=[7])
+
+    def test_reserves_last_slot_for_oldest_eligible_unblocker(self):
+        issue, comments = self.fixture()
+        queue = [self.queue_item(7), self.queue_item(8)]
+        waiting = self.copilot_pull(body="Blocked by #8")
+        self.run_assignment(issue, comments, queue=queue, pulls=[waiting], limit=2, expected_order=[8])
+        labeled = issue | {"labels": issue["labels"] + [{"name": "factory:unblocker"}]}
+        self.run_assignment(labeled, comments, queue=queue, pulls=[waiting], limit=2, expected_order=[7])
+        self.run_assignment(labeled, [], queue=queue, pulls=[waiting], limit=2, expected_order=[])
+
+    def test_overlap_clears_after_park_and_oldest_keeps_its_age(self):
+        issue, comments = self.fixture()
+        _, other_comments = self.fixture()
+        comments[0]["body"] += "\nReview `workflow-invariants.rb`."
+        queue = [self.queue_item(8), self.queue_item(7)]
+        active = self.copilot_pull()
+        files = {10: ["scripts/factory/workflow-invariants.rb"]}
+        self.run_assignment(issue, comments, queue=queue, pulls=[active], files=files, expected_order=[])
+        self.run_assignment(issue, comments, queue=queue, pulls=[active], files=files,
+                            other_comments=other_comments, expected_order=[8])
+        self.run_assignment(issue, comments, queue=queue, pulls=[active | {"labels": [{"name": "factory:parked"}]}],
+                            files=files, limit=2, expected_order=[7])
+        self.run_assignment(issue, comments, queue=queue, pulls=[active], files={10: ["README.md"]},
+                            expected_order=[7])
+
+    def test_counts_one_slot_per_assignment_and_releases_closed_pr(self):
+        issue, comments = self.fixture()
+        waiting = self.queue_item(6, "other", assignees=[{"id": 198982749}])
+        queue = [waiting, self.queue_item(7)]
+        linked = {"timelineItems": {"nodes": [{"createdAt": "2026-01-06T10:00:00Z",
+                                                "assignee": {"login": "copilot-swe-agent"}}]}}
+        active = self.copilot_pull(body="- Fixes #6")
+        self.run_assignment(issue, comments, queue=queue, pulls=[active], linked=linked, expected_order=[7])
+        linked["closedByPullRequestsReferences"] = {"nodes": [
+            {"number": 10, "state": "CLOSED", "createdAt": "2026-01-10T00:00:00Z",
+             "author": {"login": "copilot-swe-agent"}, "repository": {"nameWithOwner": "kivarsha/changelog"}}]}
+        self.run_assignment(issue, comments, queue=queue, linked=linked, limit=2, expected_order=[7])
+        linked["closedByPullRequestsReferences"]["nodes"][0]["createdAt"] = "2026-01-05T00:00:00Z"
+        self.run_assignment(issue, comments, queue=queue, linked=linked, limit=2, expected_order=[])
+
+    def test_parking_an_issue_does_not_cancel_a_pending_assignment(self):
+        issue, comments = self.fixture()
+        waiting = self.queue_item(6, "factory:parked", assignees=[{"id": 198982749}])
+        self.run_assignment(issue, comments, queue=[waiting, self.queue_item(7)], limit=2, expected_order=[])
+
+    def test_dependabot_major_uses_shared_gate_and_policy_model(self):
+        issue, comments = self.fixture()
+        queue = [self.queue_item(8, "factory:major-pending", pull_request={})]
+        sha = "a" * 40
+        major = self.queue_item(8, "factory:major-pending", state="open", draft=False,
+                                user={"id": 49699333, "login": "dependabot[bot]"},
+                                head={"sha": sha, "repo": {"full_name": "kivarsha/changelog"}},
+                                base={"ref": "main"}, assignees=[])
+        receipt = [{"body": f"<!-- factory-dependabot-major:v1:{sha} -->", "user": {"id": 41898282},
+                    "created_at": "2026-01-09T00:00:00Z", "updated_at": "2026-01-09T00:00:00Z"}]
+        kwargs = {"queue": queue, "pulls": [major], "files": {8: ["README.md"]}, "major": True}
+        self.run_assignment(issue, receipt, **kwargs, expected_order=[8], expected_model="major-policy-model")
+        self.run_assignment(issue, receipt, **kwargs, missing_model=True, expected_order=[])
+        self.run_assignment(issue, comments, **kwargs, expected_order=[])
+        self.run_assignment(issue, receipt, **(kwargs | {"pulls": [major | {"draft": True}]}), expected_order=[])
+        self.run_assignment(issue, receipt, **(kwargs | {"pulls": [major, self.copilot_pull()]}),
+                            limit=2, expected_order=[])
 
     def test_routine_plan_and_changed_issue(self):
         issue, comments = self.fixture()
