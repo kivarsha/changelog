@@ -30,6 +30,12 @@ App merge, migrate eligible requests armed by `github-actions[bot]` one at
 a time. Mint failure warns and falls back to `github.token`; merges made
 with that token may not start downstream workflows.
 
+The watchdog's `nudge` job may use `GH_AW_AGENT_TOKEN` in `factory-assign`
+to post a fixed, head-bound repair request as the owner. Bot-authored
+mentions do not wake Copilot. The job runs inline from `main`, with no
+checkout, artifact download, or PR code execution. The rolling report
+continues to use the Actions token.
+
 ## Consequences
 Owner accepts residual risk: agent could weaken in-repo guard for future
 PRs. Compensating controls intended for iteration 2, not yet enforced.

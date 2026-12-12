@@ -42,6 +42,7 @@ _CONTROL = (
     "tests/test_repo_settings.py",
     "tests/test_trusted_*.py",
     "tests/test_watchdog.py",
+    "tests/test_watchdog_nudge.py",
     "tests/workflow_invariants_test.rb",
 )
 _SENSITIVE = (

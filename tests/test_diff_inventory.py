@@ -18,7 +18,7 @@ class DiffInventoryTests(unittest.TestCase):
             ".github/workflows/ci.yml", "scripts/factory/privacy.py", "scripts/repo-settings/apply.sh",
             "scripts/example.py", "scripts/nested/example.py",
             "tests/test_planner.py", "tests/test_assignment_isolation.py",
-            "tests/test_ci_concurrency.py", "tests/test_watchdog.py",
+            "tests/test_ci_concurrency.py", "tests/test_watchdog.py", "tests/test_watchdog_nudge.py",
         ):
             with self.subTest(path=path):
                 result = inventory.classify([("D", path)])
