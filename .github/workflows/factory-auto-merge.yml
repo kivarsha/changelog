@@ -73,33 +73,50 @@ jobs:
           }
 
           copilot_finished() {
-            gh api --paginate --slurp "repos/$GH_REPO/issues/$number/timeline?per_page=100" |
-              jq -e '
+            local finished
+            finished="$(gh api --paginate --slurp "repos/$GH_REPO/issues/$number/timeline?per_page=100" |
+              jq -er '
                 (add // []) as $events |
                 ([$events[] | select((.event // "") | startswith("copilot_work_"))]
                  | sort_by(.created_at)) as $work |
                 ($work | length) as $n |
-                $n > 0 and $n % 2 == 0 and
+                select($n > 0 and $n % 2 == 0 and
                 all(range($n); . as $i | $work[$i] |
                   .performed_via_github_app.id == 1143301 and
                   (.created_at | fromdateiso8601) != null and
                   ($i == 0 or .created_at > $work[$i-1].created_at) and
                   .event == (if $i % 2 == 0 then "copilot_work_started" else "copilot_work_finished" end)) and
-                (any($events[]; .event == "commented" and .created_at >= $work[-1].created_at and
-                  ((.body // "") | test("@copilot\\b"; "i"))) | not)
-              ' >/dev/null
+                (any($events[];
+                  (.event == "convert_to_draft" and .created_at >= $work[-1].created_at) or
+                  ((.event == "reviewed" or .event == "commented") and
+                   ((.updated_at // .submitted_at // .created_at // "unknown") >= $work[-1].created_at) and
+                   ((.body // "") | test("@copilot\\b"; "i")))) | not)) |
+                $work[-1].created_at
+              ')" || return 1
+            gh api --paginate --slurp "repos/$GH_REPO/pulls/$number/comments?per_page=100" |
+              jq -e --arg finished "$finished" 'any(.[][];
+                (.updated_at // .created_at // "unknown") >= $finished and
+                ((.body // "") | test("@copilot\\b"; "i"))) | not' >/dev/null
           }
 
           required_checks_green() {
             local rules checks
             rules="$(gh api --paginate --slurp "repos/$GH_REPO/rules/branches/main")" || return 1
             checks="$(gh pr checks "$number" --repo "$GH_REPO" --required --json name,state)" || return 1
-            jq -en --argjson rules "$rules" --argjson checks "$checks" '
+            gh api --paginate --slurp "repos/$GH_REPO/commits/$checked_sha/check-runs?filter=latest&per_page=100" |
+              jq -e --argjson rules "$rules" --argjson checks "$checks" '
+              [.[] | .check_runs[]] as $runs |
               ([$rules[][] | select(.type == "required_status_checks") |
-                .parameters.required_status_checks[].context]) as $required |
+                .parameters.required_status_checks[]]) as $contexts |
+              [$contexts[].context] as $required |
               ($required | index("ci-core") != null and index("ci-ios") != null) and
               ($required - [$checks[].name] | length == 0) and
-              all($checks[]; .state == "SUCCESS")
+              all($checks[]; .state == "SUCCESS") and
+              all($contexts[]; . as $rule |
+                [$runs[] | select(.name == $rule.context and
+                  ($rule.integration_id == null or $rule.integration_id == -1 or .app.id == $rule.integration_id))] |
+                (length > 0 or $rule.integration_id == null or $rule.integration_id == -1) and
+                all(.[]; .status == "completed" and .conclusion == "success"))
             ' >/dev/null
           }
 

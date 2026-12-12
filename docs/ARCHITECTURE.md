@@ -60,8 +60,9 @@ idea-to-merged-build loop and phone-push delivery not yet verified.
 Simulator artifact is not signed device build or TestFlight release.
 The auto-merge controller can ready same-repo Copilot drafts and drafts from
 allowed authors assigned to Copilot. It requires paired start/finish events
-from the Copilot app and green required checks. A later `@copilot` request
-blocks readiness until the next session finishes.
+from the Copilot app and green required checks. A later return to draft or
+`@copilot` request in a comment or review blocks readiness until another
+session finishes.
 The controller rechecks lifecycle, live head, and `factory:halt` before
 marking ready. GitHub has no atomic mark-ready-by-SHA operation: a racing
 push or halt can leave the PR ready. The controller reads the PR again

@@ -31,7 +31,7 @@ class AutoMergeWorkflowTests(unittest.TestCase):
         self, pull, *, run_sha=SHA, conclusion="success", event_name="workflow_run",
         event_pull_requests=None, associated_prs=None, failed_merge_state=None, timeline=None,
         checks=None, required=("ci-core", "ci-ios"), after_checks=None, after_ready=None,
-        next_timeline=None,
+        next_timeline=None, inline_comments=(), check_runs=None,
     ):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -39,6 +39,7 @@ class AutoMergeWorkflowTests(unittest.TestCase):
             (root / "after.json").write_text(json.dumps(failed_merge_state or pull))
             (root / "associated.json").write_text(json.dumps(associated_prs or [{"number": 7}]))
             (root / "timeline.json").write_text(json.dumps([timeline or []]))
+            (root / "inline.json").write_text(json.dumps([inline_comments]))
             if next_timeline is not None:
                 (root / "next-timeline.json").write_text(json.dumps([next_timeline]))
             for name, value in (("after-checks", after_checks), ("after-ready", after_ready)):
@@ -46,8 +47,12 @@ class AutoMergeWorkflowTests(unittest.TestCase):
                     (root / name).write_text(json.dumps(value))
             (root / "rules.json").write_text(json.dumps([[{
                 "type": "required_status_checks",
-                "parameters": {"required_status_checks": [{"context": name} for name in required]},
+                "parameters": {"required_status_checks": [{"context": name, "integration_id": 1} for name in required]},
             }]]))
+            (root / "runs.json").write_text(json.dumps([{"check_runs": check_runs if check_runs is not None else [
+                {"name": name, "app": {"id": 1}, "status": "completed", "conclusion": "success"}
+                for name in required
+            ]}]))
             (root / "checks.json").write_text(json.dumps(checks if checks is not None else [
                 {"name": "ci-core", "state": "SUCCESS"}, {"name": "ci-ios", "state": "SUCCESS"},
             ]))
@@ -66,6 +71,8 @@ class AutoMergeWorkflowTests(unittest.TestCase):
                 "  api)\n"
                 "    case \"$*\" in\n"
                 "      *\"--paginate --slurp repos/$GH_REPO/rules/branches/main\") cat \"$FIXTURE_ROOT/rules.json\" ;;\n"
+                f"      *\"commits/{SHA}/check-runs?filter=latest&per_page=100\") cat \"$FIXTURE_ROOT/runs.json\" ;;\n"
+                "      *\"pulls/7/comments?per_page=100\") cat \"$FIXTURE_ROOT/inline.json\" ;;\n"
                 "      *\"commits/\"*\"/pulls\"*) jq -r '.[].number' \"$FIXTURE_ROOT/associated.json\" ;;\n"
                 "      *\"pulls?state=open\"*) printf '7\\n' ;;\n"
                 "      *\"--paginate --slurp repos/$GH_REPO/issues/7/timeline?per_page=100\") cat \"$FIXTURE_ROOT/timeline.json\" ;;\n"
@@ -190,6 +197,8 @@ class AutoMergeWorkflowTests(unittest.TestCase):
             timeline + [{"event": "copilot_work_started", "created_at": "2026-01-01T00:02:00Z"}],
             timeline + [{"event": "commented", "created_at": "2026-01-01T00:02:00Z",
                          "body": "@copilot please revise"}],
+            timeline + [{"event": "reviewed", "submitted_at": timeline[-1]["created_at"], "body": "@copilot revise"}],
+            timeline + [{"event": "convert_to_draft", "created_at": timeline[-1]["created_at"]}],
             [timeline[0], timeline[1] | {"performed_via_github_app": {"id": 1}}],
             [timeline[0], timeline[1], timeline[1]],
             [timeline[0], timeline[1], timeline[0] | {"created_at": "2026-01-01T00:00:30Z"}],
@@ -211,9 +220,18 @@ class AutoMergeWorkflowTests(unittest.TestCase):
         pull = self.eligible_pull(draft=True, user={"id": 198982749, "type": "Bot"})
         self.assertEqual(self.execute(pull, timeline=WORK, event_name="schedule"), (0, [READY, ARM]))
         for overrides in ({"checks": []}, {"required": ()}, {"conclusion": "failure"},
-                          {"required": ("ci-core", "ci-ios", "another-check")}):
+                          {"required": ("ci-core", "ci-ios", "another-check")},
+                          {"inline_comments": [{"updated_at": WORK[-1]["created_at"], "body": "@copilot fix"}]}):
             with self.subTest(overrides=overrides):
                 self.assertEqual(self.execute(pull, timeline=WORK, **overrides), (0, []))
+
+    def test_green_rollup_cannot_hide_queued_or_wrong_app_runs(self):
+        pull = self.eligible_pull(draft=True, assignees=[{"id": 198982749}])
+        core = {"name": "ci-core", "status": "completed", "conclusion": "success", "app": {"id": 1}}
+        ios = core | {"name": "ci-ios"}
+        for runs in ([core, ios, ios | {"status": "queued", "conclusion": None}],
+                     [core, ios | {"app": {"id": 2}}]):
+            self.assertEqual(self.execute(pull, timeline=WORK, check_runs=runs), (0, []))
 
     def test_rechecks_live_pr_and_lifecycle_around_ready(self):
         pull = self.eligible_pull(draft=True, assignees=[{"id": 198982749}])
