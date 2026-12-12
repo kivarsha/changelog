@@ -13,9 +13,8 @@ REACTIONS = {
 }
 
 
-def select(reactions, brief_time, option_count):
-    """Return the latest owner choice, or ambiguous when timestamps tie."""
-    candidates = []
+def candidates(reactions, brief_time, option_count):
+    """Yield recognized owner reactions with verified IDs and UTC-aware timestamps."""
     for reaction in reactions:
         if not isinstance(reaction, dict) or not isinstance(reaction.get("user"), dict):
             raise ValueError("invalid reaction")
@@ -35,14 +34,20 @@ def select(reactions, brief_time, option_count):
         choice = REACTIONS[content]
         if choice in ("A", "B", "C") and "ABC".index(choice) >= option_count:
             choice = "invalid"
-        candidates.append((when, reaction.get("id"), choice, content))
-    if not candidates:
+        reaction_id = reaction.get("id")
+        if type(reaction_id) is not int or reaction_id <= 0:
+            raise ValueError("invalid reaction id")
+        yield when, reaction_id, choice, content
+
+
+def select(reactions, brief_time, option_count):
+    """Return the latest owner choice, or ambiguous when timestamps tie."""
+    events = list(candidates(reactions, brief_time, option_count))
+    if not events:
         return None
-    latest = max(candidate[0] for candidate in candidates)
-    matches = [candidate for candidate in candidates if candidate[0] == latest]
+    latest = max(candidate[0] for candidate in events)
+    matches = [candidate for candidate in events if candidate[0] == latest]
     if len(matches) != 1:
         return ("ambiguous", None, None)
     _, reaction_id, choice, content = matches[0]
-    if type(reaction_id) is not int or reaction_id <= 0:
-        raise ValueError("invalid reaction id")
     return (choice, reaction_id, content)

@@ -48,9 +48,11 @@ class DecisionTests(unittest.TestCase):
             "```json\n" + json.dumps(data) + "\n```"
         )
         self.comments = [
-            {"id": 42, "user": {"id": 41898282}, "body": plan,
+            {"id": 42, "user": {"id": 41898282}, "body": plan, "issue_url": "https://api.github.com/repos/kivarsha/changelog/issues/2",
              "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z"},
-            {"user": {"id": 41898282}, "body": "Which option? @kivarsha\n<!-- factory-decision:v2:42 -->",
+            {"id": 44, "user": {"id": 41898282}, "issue_url": self.comments_url(2), "body":
+             ("Which option? @kivarsha\n\nA. One\nB. Two\n\nRecommendation: One\n\n"
+              "Reply `/decide A`, `/decide B`, `/decide C` or `/approve`.\n\n<!-- factory-decision:v2:42 -->\n"),
              "created_at": "2026-01-02T00:00:00Z", "updated_at": "2026-01-02T00:00:00Z"},
         ]
 
@@ -72,7 +74,7 @@ class DecisionTests(unittest.TestCase):
         self.assertTrue(state(self.comments + [reminder])[3])
         with self.assertRaises(ValueError):
             state(self.comments + [self.comments[1]])
-        reply = {"user": {"login": "kivarsha"}, "body": "/decide A",
+        reply = {"id": 74, "user": {"login": "kivarsha"}, "body": "/decide A",
                  "created_at": "2026-01-03T00:00:00Z", "updated_at": "2026-01-03T00:00:00Z"}
         self.assertTrue(state(self.comments + [reply])[2])
         self.assertFalse(state(self.comments + [reply, reply | {"body": "/decide B"}])[2])
@@ -93,7 +95,7 @@ class DecisionTests(unittest.TestCase):
 
     def test_conflict_gets_one_reminder_with_resolution(self):
         issues = [{"number": 2, "user": {"login": "kivarsha"}}]
-        reply = {"user": {"login": "kivarsha"}, "body": "/decide A",
+        reply = {"id": 74, "user": {"login": "kivarsha"}, "body": "/decide A",
                  "created_at": "2026-01-03T00:00:00Z", "updated_at": "2026-01-03T00:00:00Z"}
         with patch.object(decisions, "api", return_value=issues), \
              patch.object(decisions, "comments", return_value=self.comments + [reply, reply | {"body": "/decide B"}]), \
@@ -105,71 +107,157 @@ class DecisionTests(unittest.TestCase):
             self.assertIn("Conflicting replies", post.call_args.args[0][-1])
             metric.assert_called_once_with("decision_reminded", 2)
 
-    def test_reaction_is_acknowledged_and_dispatches_assignment(self):
-        self.comments[1]["id"] = 44
-        self.comments[1]["body"] += "\nReact to answer. Comment if you need more."
-        reaction = {"id": 101, "user": {"login": "kivarsha"}, "content": "tada",
-                    "created_at": "2026-01-03T00:00:00Z"}
-        issue = {"number": 2, "user": {"login": "kivarsha"}, "assignees": []}
-        with patch.object(decisions, "api", side_effect=[[issue], [reaction]]), \
-             patch.object(decisions, "comments", return_value=self.comments), \
-             patch.object(decisions.subprocess, "run") as calls, \
-             patch.dict(os.environ, {"GH_REPO": "kivarsha/changelog",
-                                     "FACTORY_ALLOWED_AUTHORS": '["kivarsha"]',
-                                     "FACTORY_ASSIGN_ENABLED": "true"}), \
-             patch.object(sys, "argv", ["decisions.py", "reconcile"]):
-            decisions.main()
-            self.assertIn("Got it: B (🎉)", calls.call_args_list[0].args[0][-1])
-            self.assertIn("factory-reaction-ack:v1:42:101", calls.call_args_list[0].args[0][-1])
-            self.assertEqual(calls.call_args_list[1].args[0][1:4], ["workflow", "run", "factory-assign.yml"])
+    repo = "kivarsha/changelog"
 
-    def test_hold_is_acknowledged_without_assignment(self):
-        self.comments[1]["id"] = 44
-        self.comments[1]["body"] += "\nReact to answer. Comment if you need more."
-        reaction = {"id": 101, "user": {"login": "kivarsha"}, "content": "-1",
-                    "created_at": "2026-01-03T00:00:00Z"}
-        issue = {"number": 2, "user": {"login": "kivarsha"}, "assignees": []}
-        with patch.object(decisions, "api", side_effect=[[issue], [reaction]]), \
-             patch.object(decisions, "comments", return_value=self.comments), \
-             patch.object(decisions.subprocess, "run") as calls, \
-             patch.dict(os.environ, {"GH_REPO": "kivarsha/changelog",
-                                     "FACTORY_ALLOWED_AUTHORS": '["kivarsha"]',
-                                     "FACTORY_ASSIGN_ENABLED": "true"}), \
-             patch.object(sys, "argv", ["decisions.py", "reconcile"]):
-            decisions.main()
-            self.assertEqual(calls.call_count, 1)
-            self.assertIn("Assignment is paused.", calls.call_args.args[0][-1])
+    def comments_url(self, number):
+        return f"https://api.github.com/repos/{self.repo}/issues/{number}"
 
-    def test_existing_copilot_assignee_does_not_dispatch_again(self):
-        self.comments[1]["id"] = 44
-        self.comments[1]["body"] += "\nReact to answer. Comment if you need more."
-        reaction = {"id": 101, "user": {"login": "kivarsha"}, "content": "+1",
-                    "created_at": "2026-01-03T00:00:00Z"}
-        issue = {"number": 2, "user": {"login": "kivarsha"},
-                 "assignees": [{"id": 198982749, "login": "Copilot"}]}
-        with patch.object(decisions, "api", side_effect=[[issue], [reaction]]), \
-             patch.object(decisions, "comments", return_value=self.comments), \
-             patch.object(decisions.subprocess, "run") as calls, \
-             patch.dict(os.environ, {"GH_REPO": "kivarsha/changelog",
-                                     "FACTORY_ALLOWED_AUTHORS": '["kivarsha"]',
-                                     "FACTORY_ASSIGN_ENABLED": "true"}), \
-             patch.object(sys, "argv", ["decisions.py", "reconcile"]):
-            decisions.main()
-            self.assertEqual(calls.call_count, 1)
+    @staticmethod
+    def comment(event_id, day, body, bot=False):
+        when = f"2026-01-{day:02d}T00:00:00Z"
+        return {"id": event_id, "body": body, "user": {"id": 41898282} if bot else {"login": "kivarsha"},
+                "created_at": when, "updated_at": when}
 
-    def test_newer_command_supersedes_reaction_and_equal_time_is_ambiguous(self):
-        self.comments[1]["id"] = 44
-        self.comments[1]["body"] += "\nReact to answer. Comment if you need more."
-        reaction = {"id": 101, "user": {"login": "kivarsha"}, "content": "-1",
-                    "created_at": "2026-01-03T00:00:00Z"}
-        command = {"user": {"login": "kivarsha"}, "body": "/decide A",
-                   "created_at": "2026-01-04T00:00:00Z", "updated_at": "2026-01-04T00:00:00Z"}
-        when = datetime(2026, 1, 2, tzinfo=timezone.utc)
-        with patch.object(decisions, "api", return_value=[reaction]):
-            self.assertIsNone(decisions.reaction_choice("kivarsha/changelog", self.comments + [command], 42, when, 2))
-            command["created_at"] = command["updated_at"] = reaction["created_at"]
-            self.assertEqual(decisions.reaction_choice("kivarsha/changelog", self.comments + [command], 42, when, 2)[0],
-                             "ambiguous")
+    def inbox_fixture(self):
+        plan = decisions.parse_comment(self.comments[0]["body"])
+        card = self.comment(55, 2, decisions.decision_inbox.card_body(self.repo, 5, plan, 42), bot=True)
+        card["issue_url"] = f"https://api.github.com/repos/{self.repo}/issues/8"
+        self.comments = self.comments[:1]
+        self.comments[0]["issue_url"] = f"https://api.github.com/repos/{self.repo}/issues/5"
+        return plan, card
+
+    def poll(self, plan, card, reactions, inbox=None):
+        with patch.object(decisions, "api", side_effect=[reactions, card]), patch.object(decisions, "run") as run:
+            result = decisions.reconcile_card(self.repo, 5, plan, self.comments[0], self.comments, inbox or [], card, 8)
+            return result, [c.args for c in run.call_args_list]
+
+    def test_receipt_then_collapse_repeat_change_and_retract(self):
+        plan, card = self.inbox_fixture()
+        def reaction(event_id, day, emoji):
+            return self.comment(event_id, day, "") | {"content": emoji}
+        first = reaction(71, 3, "+1")
+        result, calls = self.poll(plan, card, [first])
+        self.assertTrue(result)
+        self.assertEqual(calls[0][:3], ("issue", "comment", "5"))
+        self.assertTrue(calls[0][-1].endswith("<!-- factory-answer:v1:42:55:reaction:71:A -->"))
+        self.comments.append(self.comment(81, 4, calls[0][-1], bot=True))
+        card.update(body=calls[1][-1].removeprefix("body="), updated_at=self.comments[-1]["created_at"])
+        self.assertEqual(card["body"], "✅ Decided: A (2026-01-03)\n\n<!-- factory-decision:v2:42 -->")
+        self.assertEqual(self.poll(plan, card, [first]), (True, []))
+        self.assertFalse(self.poll(plan, card, [reaction(72, 4, "tada")])[0])  # Same second as edit.
+        second = reaction(73, 5, "tada")
+        result, calls = self.poll(plan, card, [first, second])
+        self.assertTrue(result)
+        self.assertTrue(calls[0][-1].endswith("<!-- factory-answer:v1:42:55:reaction:73:B -->"))
+        self.comments.append(self.comment(82, 6, calls[0][-1], bot=True))
+        card.update(body=calls[1][-1].removeprefix("body="), updated_at=self.comments[-1]["created_at"])
+        result, calls = self.poll(plan, card, [first])
+        self.assertFalse(result)
+        self.assertIn("🚀 A.", calls[0][-1])
+        card.update(body=calls[0][-1].removeprefix("body="), updated_at=self.comment(83, 7, "")["created_at"])
+        self.assertEqual(self.poll(plan, card, [first]), (False, []))
+        self.assertTrue(self.poll(plan, card, [first, reaction(74, 8, "rocket")])[0])
+
+    def test_latest_input_scope_and_veto(self):
+        plan, card = self.inbox_fixture()
+        source = self.comment(71, 3, "/decide B")
+        self.comments.append(source)
+        for cmd in ("/approve", "/approve another/repo#5", "/approve kivarsha/changelog#7", "/decide A #5"):
+            result, calls = self.poll(plan, card, [], [self.comment(72, 4, cmd)])
+            self.assertTrue(result)
+            self.assertIn(":source:71:B -->", calls[0][-1])
+        good = self.comment(72, 4, "/decide kivarsha/changelog#5 A")
+        self.assertIn(":inbox:72:A -->", self.poll(plan, card, [], [good])[1][0][-1])
+        self.assertIn(":source:71:B -->", self.poll(plan, card, [], [good | {"updated_at": source["created_at"]}])[1][0][-1])
+        self.assertIn(":source:71:B -->", self.poll(plan, card, [], [good | {"user": {"login": "other"}}])[1][0][-1])
+        for choice in ("-1", "confused", "heart"):
+            result, calls = self.poll(plan, card, [self.comment(73, 5, "") | {"content": choice}], [good])
+            self.assertFalse(result)
+            self.assertEqual(calls[0][2], "8")
+        self.assertFalse(self.poll(plan, card, [self.comment(73, 4, "") | {"content": "tada"}], [good])[0])
+        self.comments.append(self.comment(74, 2, "/reject"))
+        rejected, calls = self.poll(plan, card, [], [good])
+        self.assertIsNone(rejected)
+        ack = self.comment(90, 5, calls[0][-1], bot=True)
+        self.assertIn("You rejected this plan", ack["body"])
+        self.assertEqual(self.poll(plan, card, [], [good, ack]), (None, []))
+
+    def test_scoped_malformed_command_blocks_older_approval(self):
+        plan, card = self.inbox_fixture()
+        self.comments.append(self.comment(80, 3, "/approve"))
+        for invalid in ("/decide kivarsha/changelog#5 D", "/hold kivarsha/changelog#5",
+                        "/question kivarsha/changelog#5"):
+            self.assertFalse(self.poll(plan, card, [], [self.comment(81, 5, invalid)])[0])
+
+    def test_source_plan_identity_and_immutability(self):
+        published = self.comments[0]
+        for changes in ({"user": {"id": 7}}, {"updated_at": "2026-03-01T00:00:00Z"},
+                        {"issue_url": self.comments_url(5)}, {"body": "Intro\n" + published["body"]}):
+            with self.assertRaises(ValueError):
+                decisions.verified_plan(self.repo, 2, [published | changes])
+
+    def test_tampered_card_and_racing_edit_never_receive_receipt(self):
+        plan, card = self.inbox_fixture()
+        with self.assertRaises(ValueError):
+            self.poll(plan, card | {"body": "✅ Decided: A (2026-01-03)\n\n<!-- factory-decision:v2:42 -->"}, [])
+        with self.assertRaises(ValueError), patch.object(decisions, "api", side_effect=[[], card | {"body": "edit"}]), \
+                patch.object(decisions, "run") as write:
+            decisions.reconcile_card(self.repo, 5, plan, self.comments[0], self.comments, [], card, 8)
+        write.assert_not_called()
+
+    def test_answered_legacy_issue_5_never_publishes_or_pings(self):
+        plan, _ = self.inbox_fixture()
+        brief = (f"{plan.question} @kivarsha\n\nA. One\nB. Two\n\nRecommendation: One\n\n"
+                 "Reply `/decide A`, `/decide B`, `/decide C` or `/approve`.\n\n<!-- factory-decision:v2:42 -->\n")
+        self.comments.extend([self.comment(55, 2, brief, bot=True) | {"issue_url": self.comments_url(5)},
+                              self.comment(73, 3, "/decide A")])
+        issue = {"number": 5, "user": {"login": "kivarsha"}, "assignees": [{"id": 198982749}],
+                 "labels": [{"name": l} for l in ("plan:posted", "needs:decision", "decision:made")]}
+        with patch.object(decisions, "api", return_value=[issue]) as api, \
+             patch.object(decisions, "comments", return_value=self.comments), \
+             patch.object(decisions, "run") as run, patch.object(decisions.decision_inbox, "ensure_inbox") as create, \
+             patch.dict(os.environ, {"GH_REPO": self.repo, "FACTORY_ALLOWED_AUTHORS": '["kivarsha"]',
+                                     "FACTORY_ASSIGN_ENABLED": "true"}), patch.object(sys, "argv", ["decisions", "reconcile"]):
+            decisions.main()
+            self.assertIn("plan%3Aposted", api.call_args.args[0])
+            run.assert_called_once_with("issue", "edit", "5", "--repo", self.repo, "--remove-label", "needs:decision")
+            create.assert_not_called()
+
+    def test_pristine_legacy_commands_migrate_and_new_inbox_answer_dispatches(self):
+        plan = decisions.parse_comment(self.comments[0]["body"])
+        issue = {"number": 2, "user": {"login": "kivarsha"}, "labels": [{"name": "plan:posted"}], "assignees": []}
+        card = self.comment(55, 3, decisions.decision_inbox.card_body(self.repo, 2, plan, 42), bot=True)
+        card["issue_url"] = f"https://api.github.com/repos/{self.repo}/issues/8"
+        binding = self.comment(56, 3, decisions.decision_inbox.source_body(self.repo, 8, 42, 55),
+                               bot=True) | {"issue_url": self.comments_url(2)}
+        inbox_entries = []
+        with patch.object(decisions, "api", side_effect=[[issue], [], card, [issue], [], card]), \
+             patch.object(decisions, "comments", side_effect=lambda r, n: self.comments if n == 2 else inbox_entries), \
+             patch.object(decisions, "run") as run, \
+             patch.object(decisions.decision_inbox, "ensure_inbox", return_value={"number": 8}), \
+             patch.object(decisions.decision_inbox, "_post", side_effect=[card, binding]) as publish, \
+             patch.object(decisions.decision_inbox, "notify") as notify, \
+             patch.dict(os.environ, {"GH_REPO": self.repo, "FACTORY_ALLOWED_AUTHORS": '["kivarsha"]',
+                                     "FACTORY_ASSIGN_ENABLED": "true"}), patch.object(sys, "argv", ["decisions", "reconcile"]):
+            decisions.main()
+            self.assertEqual(publish.call_count, 2)
+            self.assertEqual(notify.call_args.args[2], [(issue, card)])
+            self.comments.append(binding)
+            inbox_entries.extend([card, self.comment(75, 4, "/approve kivarsha/changelog#2")])
+            decisions.main()
+            self.assertEqual(publish.call_count, 2)
+            self.assertEqual(notify.call_args.args[2], [])
+            self.assertEqual(run.call_args.args[:3], ("workflow", "run", "factory-assign.yml"))
+
+    def test_parked_condition_is_bound_to_active_label_event_and_plan(self):
+        event = {"id": 91, "event": "labeled", "label": {"name": "factory:parked"},
+                 "actor": {"id": 41898282}, "created_at": self.comment(1, 1, "")["created_at"]}
+        notice = self.comment(92, 2, "Parked: waiting\nResume when: the owner answers plan comment 42.\n"
+                                     "<!-- factory-parked:v1:91 -->", bot=True)
+        with patch.object(decisions, "api", return_value=[event]):
+            self.assertTrue(decisions.parking_matches(self.repo, 5, [notice], 42))
+            self.assertFalse(decisions.parking_matches(self.repo, 5, [notice], 43))
+            self.assertFalse(decisions.parking_matches(self.repo, 5, [notice | {"user": {"id": 1}}], 42))
 
     def test_ack_is_idempotent_and_ambiguous_choice_asks_once(self):
         choice = ("B", 101, "tada")

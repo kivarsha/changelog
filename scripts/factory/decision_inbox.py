@@ -31,6 +31,13 @@ def _immutable(item):
     return bool(item.get("created_at")) and item["created_at"] == item.get("updated_at")
 
 
+def _time(item, key="created_at"):
+    value = datetime.fromisoformat(item[key].replace("Z", "+00:00"))
+    if value.tzinfo is None:
+        raise ValueError("unverified timestamp")
+    return value
+
+
 def _post(path, **fields):
     args = [arg for key, value in fields.items() for arg in ("-f", f"{key}={value}")]
     return json.loads(_gh("api", "--method", "POST", path, *args))
@@ -66,6 +73,13 @@ def source_body(repo, inbox_number, plan_id, card_id):
             f"<!-- factory-inbox:v1:{_positive_id(plan_id)}:{inbox_number}:{card_id} -->")
 
 
+def legacy_command_body(plan, plan_id):
+    options = "\n".join(f"{letter}. {text}" for letter, text in zip("ABC", plan.options))
+    return (f"{plan.question} @kivarsha\n\n{options}\n\nRecommendation: {plan.recommendation}\n\n"
+            "Reply `/decide A`, `/decide B`, `/decide C` or `/approve`.\n\n"
+            f"<!-- factory-decision:v2:{_positive_id(plan_id)} -->")
+
+
 def card_body(repo, number, plan, plan_id):
     if not plan.decision_needed:
         raise ValueError("not a decision")
@@ -88,35 +102,49 @@ def ensure_card(repo, inbox, issue, plan, plan_id, source_comments, inbox_commen
     source_url = f"https://api.github.com/repos/{repo}/issues/{number}"
     inbox_url = f"https://api.github.com/repos/{repo}/issues/{inbox_number}"
     source_line = f"Source: {_link(repo, number, plan_id)}"
-    if any(_bot(c) and marker in c["body"] for c in source_comments):
-        raise ValueError("source already has a decision brief")
+    plans = [c for c in source_comments if c.get("id") == plan_id]
+    if len(plans) != 1 or not (_bot(plans[0]) and _immutable(plans[0]) and plans[0].get("issue_url") == source_url):
+        raise ValueError("unverified plan comment")
+    plan_time = _time(plans[0])
+    legacy = [c for c in source_comments if _bot(c) and marker in c["body"]]
     bindings = [c for c in source_comments if _bot(c) and "<!-- factory-inbox:v1:" in c["body"]]
     cards = [c for c in inbox_comments if _bot(c) and
              (marker in c["body"] or source_line in c["body"].splitlines())]
     if len(bindings) > 1 or len(cards) > 1 or (bindings and not cards):
         raise ValueError("missing or ambiguous inbox card")
+    if legacy:
+        brief = legacy[0]
+        if not (len(legacy) == 1 and _immutable(brief) and brief.get("issue_url") == source_url
+                and brief["body"].rstrip("\n") == legacy_command_body(plan, plan_id)
+                and _positive_id(brief["id"]) > plan_id and _time(brief) >= plan_time):
+            raise ValueError("source already has a decision brief")
+        # A reply to a legacy brief must not turn into a new request.
+        if any(c.get("user", {}).get("login", "").casefold() == "kivarsha"
+               and _time(c) > _time(brief) and (not cards or _time(c) <= _time(cards[0]))
+               for c in source_comments):
+            raise ValueError("legacy decision already has a reply")
     if cards:
         card = cards[0]
     else:
         card = _post(f"repos/{repo}/issues/{inbox_number}/comments", body=canonical)
     link = source_body(repo, inbox_number, plan_id, card["id"])
-    if not _bot(card) or card.get("issue_url") != inbox_url:
+    previous = legacy[0] if legacy else plans[0]
+    if not (_bot(card) and card.get("issue_url") == inbox_url and card["id"] > previous["id"]
+            and _time(card) >= _time(previous)):
         raise ValueError("unverified card")
-    if bindings and not (bindings[0]["body"] == link and bindings[0].get("issue_url") == source_url
-                         and _immutable(bindings[0])):
-        raise ValueError("unverified source binding")
     # The controller can restore a bound collapsed card when an answer disappears.
     # An unbound card can recover only the exact, unedited first write.
     collapsed = re.fullmatch(r"✅ Decided: ([ABC]) \(\d{4}-\d{2}-\d{2}\)\n\n" + re.escape(marker), card["body"])
     if not (card["body"] == canonical or bindings and collapsed and collapsed[1] in "ABC"[:len(plan.options)]):
         raise ValueError("unexpected inbox card content")
-    if not bindings:
-        if not _immutable(card):
-            raise ValueError("edited unbound card")
-        binding = _post(f"repos/{repo}/issues/{number}/comments", body=link)
-        if not (_bot(binding) and _immutable(binding) and binding.get("body") == link
-                and binding.get("issue_url") == source_url):
-            raise ValueError("unverified source binding")
+    if not bindings and not _immutable(card):
+        raise ValueError("edited unbound card")
+    binding = bindings[0] if bindings else _post(f"repos/{repo}/issues/{number}/comments", body=link)
+    if not (_bot(binding) and _immutable(binding) and binding.get("body") == link
+            and binding.get("issue_url") == source_url and _positive_id(binding["id"]) > card["id"]
+            and _time(binding) >= _time(card)
+            and ((_immutable(card) and not collapsed) or _time(card, "updated_at") >= _time(binding))):
+        raise ValueError("unverified source binding")
     return card
 
 
@@ -145,6 +173,6 @@ def notify(repo, inbox, cards, inbox_comments):
         return
     urgent = any(any(label["name"].casefold() in {"urgent", "blocking"} for label in i["labels"])
                  for i, _ in pending.values())
-    oldest = min(datetime.fromisoformat(c["created_at"].replace("Z", "+00:00")) for _, c in pending.values())
+    oldest = min(_time(c) for _, c in pending.values())
     if urgent or datetime.now(timezone.utc) >= oldest + timedelta(minutes=30):
         _post(f"repos/{repo}/issues/{number}/comments", body=_notice(repo, number, sorted(pending)))

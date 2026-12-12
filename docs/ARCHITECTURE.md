@@ -77,7 +77,11 @@ disabled until its environment PAT passes separate isolation check.
 New decision briefs share one pinned **Decisions** issue. Each source gets
 a link to its inbox comment without a mention. The inbox batches notices for
 30 minutes; urgent or blocking decisions can notify the owner immediately.
-The digest links waiting decisions. Legacy source briefs keep their answers.
+The rolling report links the inbox and waiting issues. Legacy source briefs
+keep their answers. Phone-push delivery still needs owner confirmation.
+The planned weekly digest leads with parked briefs; guardrail changes, halts,
+privacy hits and repeated unrepairable CI failures also need owner notice.
+These other escalation paths are not yet verified.
 
 Only `kivarsha` answers: 👍 accepts the recommended letter, 🚀 selects A,
 🎉 selects B, ❤️ selects C, 👎 holds, and 😕 asks a question. 👀 acknowledges

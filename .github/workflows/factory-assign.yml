@@ -65,160 +65,295 @@ jobs:
           IMPLEMENTER_MODEL: ${{ needs.models.outputs.implementer }}
           SENSITIVE_MODEL: ${{ needs.models.outputs.sensitive }}
         run: |
-          set -euo pipefail
-          jq -e 'type == "array" and length > 0 and all(.[]; type == "string")' <<<"$ALLOWED_AUTHORS" >/dev/null
-          if [ "$EVENT_NAME" = issue_comment ]; then
-            numbers="$ISSUE_NUMBER"
-          else
-            numbers="$(gh api --paginate --slurp "repos/$GH_REPO/issues?state=open&labels=plan%3Aposted&per_page=100" |
-              jq -r '.[][] | select(has("pull_request") | not) | .number')"
-          fi
-          issue_file="$(mktemp)"
-          comments_file="$(mktemp)"
-          edits_file="$(mktemp)"
-          reactions_file="$(mktemp)"
-          trap 'rm -f "$issue_file" "$comments_file" "$edits_file" "$reactions_file"' EXIT
-          failed=0
-          while IFS= read -r number; do
-            [[ "$number" =~ ^[1-9][0-9]*$ ]] || continue
-            if ! gh api "repos/$GH_REPO/issues/$number" > "$issue_file" ||
-               ! gh api --paginate --slurp "repos/$GH_REPO/issues/$number/comments?per_page=100" > "$comments_file"; then
-              echo "::error::Could not read issue #$number."
-              failed=1
-              continue
-            fi
-            brief_id="$(jq -r '
-              (add // []) as $comments |
-              [$comments[] | select(.user.id == 41898282 and .created_at == .updated_at and
-                (.body | contains("Factory plan (v1)")))] as $plans |
-              [$comments[] | select(.user.id == 41898282 and .created_at == .updated_at and
-                (.body | contains("<!-- factory-decision:v2:" + ($plans[0].id | tostring) + " -->")) and
-                (.body | contains("React to answer. Comment if you need more.")))] as $briefs |
-              if ($plans | length) == 1 and ($briefs | length) == 1 then $briefs[0].id else empty end
-            ' "$comments_file")"
-            printf '[[]]\n' > "$reactions_file"
-            if [ -n "$brief_id" ]; then
-              [[ "$brief_id" =~ ^[1-9][0-9]*$ ]]
-              if ! gh api --paginate --slurp "repos/$GH_REPO/issues/comments/$brief_id/reactions?per_page=100" > "$reactions_file"; then
-                echo "::error::Could not read decision reactions for issue #$number."
-                failed=1
-                continue
-              fi
-              if ! jq -e 'type == "array" and all(.[];
-                type == "array" and all(.[];
-                  (.id | type == "number" and . > 0 and floor == .) and
-                  (.created_at | type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")) and
-                  (.content | type == "string") and
-                  (.user | type == "object" and (.login | type == "string"))))' "$reactions_file" >/dev/null; then
-                echo "::error::Invalid decision reactions for issue #$number."
-                failed=1
-                continue
-              fi
-            fi
-            # GraphQL variables are bound with -f/-F, not by the shell.
-            # shellcheck disable=SC2016
-            if ! gh api graphql -f query='query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){issue(number:$number){lastEditedAt}}}' \
-              -f owner="${GH_REPO%%/*}" -f name="${GH_REPO#*/}" -F number="$number" > "$edits_file"; then
-              echo "::error::Could not read edit state for issue #$number."
-              failed=1
-              continue
-            fi
-            input_hash="$(jq -jr '.body // ""' "$issue_file" | sha256sum | cut -d' ' -f1)"
-            title_hash="$(jq -jr '.title // ""' "$issue_file" | sha256sum | cut -d' ' -f1)"
-            if ! jq -en --slurpfile issues "$issue_file" --slurpfile pages "$comments_file" --slurpfile edits "$edits_file" \
-              --slurpfile reactions "$reactions_file" \
-              --argjson allowed "$ALLOWED_AUTHORS" --arg hash "$input_hash" --arg title_hash "$title_hash" '
-                $issues[0] as $issue | ($pages[0] | add // []) as $comments |
-                [$issue.labels[].name] as $labels |
-                [$comments[] | select(.user.id == 41898282 and .created_at == .updated_at and
-                  (.body | contains("Factory plan (v1)")))] as $plans |
-                [$comments[] | select(.user.login == "kivarsha" and
-                  .created_at == .updated_at and .body == "/reject" and
-                  .created_at > $plans[0].created_at)] as $rejections |
-                [$comments[] | select(.user.id == 41898282 and .created_at == .updated_at and
-                  .body == ("<!-- factory-input:v2:" + $title_hash + ":" + $hash + " -->"))] as $inputs |
-                [$comments[] | select(.user.id == 41898282 and .created_at == .updated_at and
-                  (.body | contains("<!-- factory-decision:v2:" + ($plans[0].id | tostring) + " -->")))] as $briefs |
-                (try ($plans[0].body | capture("(?s)```json\\s*\\n(?<json>.*?)\\n```").json | fromjson) catch null) as $plan |
-                [$reactions[0][][] | select(.user.login == "kivarsha" and
-                  .created_at >= $briefs[0].created_at and
-                  (.content == "+1" or .content == "rocket" or .content == "tada" or
-                   .content == "heart" or .content == "-1" or .content == "confused"))] as $answers_by_reaction |
-                [$comments[] | select(.user.login == "kivarsha" and .created_at == .updated_at and
-                  .created_at > $briefs[0].created_at and
-                  (.body | gsub("^\\s+|\\s+$"; "") |
-                    . == "/approve" or test("^/decide [ABC]$")))] as $commands |
-                ($issue.body // "") as $body |
-                ($issue.state == "open" and ($issue | has("pull_request") | not) and
-                 ($labels | index("factory:rejected") == null) and
-                 ($rejections | length == 0) and
-                 ($allowed | any(. == $issue.user.login)) and
-                 ($labels | index("plan:posted") != null and index("factory:halt") == null) and
-                 ([$issue.assignees[] | select(.login != "kivarsha")] | length == 0) and
-                 ($plans | length == 1) and ($inputs | length == 1) and
-                 ($edits[0].data.repository.issue != null) and
-                 (($edits[0].data.repository.issue.lastEditedAt == null) or
-                  ($edits[0].data.repository.issue.lastEditedAt < $plans[0].created_at)) and
-                 all(["Problem", "Desired outcome", "Acceptance criteria", "Sensitive areas"][];
-                   . as $heading | ([$body | match("(?m)^### " + $heading + "\\s*$"; "g")] | length) == 1) and
-                 all(["Data or privacy", "Money or billing", "Authentication or authorization"][];
-                   . as $option | ([$body | match("(?m)^- \\[[ xX]\\] " + $option + "\\s*$"; "g")] | length) == 1) and
-                 ($plan.decision_needed | type == "boolean") and
-                 (if ($labels | index("needs:decision")) == null then
-                    $plan.decision_needed == false and $plan.risk != "high" and
-                    ($body | test("(?m)^- \\[[xX]\\] (Data or privacy|Money or billing|Authentication or authorization)\\s*$") | not)
-                  else
-                    $plan.decision_needed == true and ($briefs | length == 1) and
-                    ($plan.options | type == "array" and length >= 1 and length <= 3) and
-                    (if ($answers_by_reaction | length) > 0 and
-                        (($commands | length) == 0 or
-                         ($answers_by_reaction | map(.created_at) | max) >= ($commands | map(.created_at) | max))
-                     then
-                       ($answers_by_reaction | map(.created_at) | max) as $latest |
-                       [$answers_by_reaction[] | select(.created_at == $latest)] as $latest_reactions |
-                       ($latest_reactions | length == 1) and
-                       (($commands | length == 0) or ($commands | map(.created_at) | max) != $latest) and
-                       ([$comments[] | select(.user.id == 41898282 and .created_at == .updated_at and
-                         (.body | contains("<!-- factory-reaction-ack:v1:" +
-                           ($plans[0].id | tostring) + ":" + ($latest_reactions[0].id | tostring) + " -->")))] | length == 1) and
-                       ($latest_reactions[0].content == "+1" or $latest_reactions[0].content == "rocket" or
-                        ($latest_reactions[0].content == "tada" and ($plan.options | length) >= 2) or
-                        ($latest_reactions[0].content == "heart" and ($plan.options | length) >= 3))
-                     else
-                       ([$comments[] | select(.user.login == "kivarsha" and
-                          .created_at == .updated_at and .created_at > $briefs[0].created_at) |
-                          (.body | gsub("^\\s+|\\s+$"; "")) |
-                          select(. as $reply | $reply == "/approve" or
-                            (if ($reply | test("^/decide [ABC]$")) then
-                              (["A", "B", "C"] | index($reply[-1:])) < ($plan.options | length)
-                             else false end))] | unique | length == 1) and
-                       (($commands | length == 0) or
-                         (($commands | max_by(.created_at).body | gsub("^\\s+|\\s+$"; "")) as $latest_command |
-                          $latest_command == "/approve" or
-                          (["A", "B", "C"] | index($latest_command[-1:])) < ($plan.options | length)))
-                     end)
-                  end))
-              ' >/dev/null; then
-              continue
-            fi
-            sensitive="$(jq -nr --slurpfile pages "$comments_file" '
-              [$pages[0][][] | select(.user.id == 41898282 and .created_at == .updated_at and
-                (.body | contains("Factory plan (v1)")))] as $plans |
-              ($plans[0].body | capture("(?s)```json\\s*\\n(?<json>.*?)\\n```").json | fromjson) |
-              (.risk == "high" or .decision_needed == true)
-            ' </dev/null)"
-            case "$sensitive" in
-              true) model="$SENSITIVE_MODEL" ;;
-              false) model="$IMPLEMENTER_MODEL" ;;
-              *) echo "::error::Could not determine model tier for issue #$number."; exit 1 ;;
-            esac
-            [ -n "$model" ]
-            if ! jq -n --arg model "$model" \
-              '{assignees:["copilot-swe-agent[bot]"],agent_assignment:{base_branch:"main",model:$model}}' |
-              gh api --method POST "repos/$GH_REPO/issues/$number/assignees" --input - |
-              jq -e 'any(.assignees[]; .id == 198982749 or .login == "copilot-swe-agent[bot]")' >/dev/null; then
-              echo "::error::Copilot assignment failed for issue #$number."
-              failed=1
-            fi
-          done <<<"$numbers"
-          exit "$failed"
+          # Keep the assignment token outside every checkout and repository module.
+          python3 -I - <<'PY'
+          import hashlib
+          import json
+          import os
+          import re
+          import subprocess
+          import sys
+
+          repo = os.environ["GH_REPO"]
+          issues = f"repos/{repo}/issues"
+          owner = "kivarsha"
+          bot_id = 41898282
+          allowed = json.loads(os.environ["ALLOWED_AUTHORS"])
+          if not isinstance(allowed, list) or not allowed or not all(isinstance(s, str) for s in allowed):
+              sys.exit("Invalid author allowlist.")
+
+          def api(*args, payload=None):
+              result = subprocess.run(["gh", "api", *args], input=payload, text=True,
+                                      capture_output=True, check=True)
+              return json.loads(result.stdout)
+
+          def pages(path):
+              data = api("--paginate", "--slurp", path)
+              if not isinstance(data, list) or not all(isinstance(page, list) for page in data):
+                  raise ValueError("Invalid pages.")
+              return [item for page in data for item in page]
+
+          def comments(number):
+              items = pages(f"{issues}/{number}/comments?per_page=100")
+              expected = f"https://api.github.com/{issues}/{number}"
+              if any(c["issue_url"] != expected for c in items):
+                  raise ValueError("Unexpected issue comments.")
+              return items
+
+          def timestamp(item):
+              stamp = item["created_at"]
+              if not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", stamp):
+                  raise ValueError("Invalid timestamp.")
+              return stamp
+
+          def immutable(item):
+              return timestamp(item) == item["updated_at"]
+
+          def bot(item):
+              return item["user"].get("id") == bot_id
+
+          def identifier(item):
+              value = item["id"]
+              if type(value) is not int or value <= 0:
+                  raise ValueError("Invalid ID.")
+              return value
+
+          def digest(value):
+              return hashlib.sha256(value.encode()).hexdigest()
+
+          def recommendation(plan):
+              text = plan["recommendation"].strip()
+              prefix = re.match(r"^(?:Choose )?([ABC])(?:$|[.):](?:\s|$)|\s+[-–—]\s+)", text)
+              if prefix:
+                  return prefix[1] if prefix[1] in "ABC"[:len(plan["options"])] else None
+              matches = [letter for letter, option in zip("ABC", plan["options"]) if option.strip() == text]
+              return matches[0] if len(matches) == 1 else None
+
+          def reply(comment, number, shared):
+              body = comment["body"].strip()
+              if shared:
+                  target = re.escape(f"{repo}#{number}")
+                  match = re.fullmatch(rf"(/decide|/approve|/reject|/hold|/question) {target}( .*)?", body)
+                  if not match:
+                      return None
+                  body = match[1] + (match[2] or "")
+              if body == "/reject":
+                  return "reject"
+              if body == "/approve":
+                  return "recommendation"
+              match = re.fullmatch(r"/decide ([ABC])", body)
+              if match:
+                  return match[1]
+              if re.match(r"^/(?:decide|approve|reject|hold|question)(?:\s|$)", body):
+                  return "invalid"
+              return None
+
+          def decision(number, entries, plan_comment, plan, labels):
+              plan_id = identifier(plan_comment)
+              if not isinstance(plan["options"], list) or not 1 <= len(plan["options"]) <= 3:
+                  return None
+              for label, option in zip("ABC", plan["options"]):
+                  prefix = re.match(r"^([ABC])[.:)]\s+", option.strip())
+                  if prefix and prefix[1] != label:
+                      return None
+              marker = f"<!-- factory-decision:v2:{plan_id} -->"
+              options = "\n".join(f"{emoji} {letter}. " + re.sub(r"^[ABC][.:)]\s+", "", text.strip())
+                                  for emoji, letter, text in zip(("🚀", "🎉", "❤️"), "ABC", plan["options"]))
+              question, proposed = plan["question"].strip(), plan["recommendation"].strip()
+              brief_top = f"{question}\n\n{options}\n👎 Hold\n😕 Question\n\n👍 Recommendation: "
+              instructions = "\n\nReact to answer. Comment if you need more.\n\n"
+              legacy_options = "\n".join(f"{letter}. {text.strip()}" for letter, text in zip("ABC", plan["options"]))
+              commands_only = (f"{question} @kivarsha\n\n{legacy_options}\n\nRecommendation: {proposed}\n\n"
+                               f"Reply `/decide A`, `/decide B`, `/decide C` or `/approve`.\n\n{marker}")
+              reaction_brief = f"{brief_top}{proposed} @kivarsha{instructions}{marker}"
+              briefs = [c for c in entries if bot(c) and "<!-- factory-decision:v2:" in c["body"]]
+              if briefs and (len(briefs) != 1 or not immutable(briefs[0]) or identifier(briefs[0]) <= plan_id
+                             or timestamp(briefs[0]) < timestamp(plan_comment)
+                             or briefs[0]["body"].removesuffix("\n") not in (commands_only, reaction_brief)):
+                  return None
+              links = [c for c in entries if bot(c) and "<!-- factory-inbox:" in c["body"]]
+              inbox_entries = []
+              collapsed = None
+              if links:
+                  # Wait for the controller's final label switch, then verify its answer independently.
+                  if (len(links) != 1 or not immutable(links[0]) or "decision:made" not in labels
+                          or "needs:decision" in labels):
+                      return None
+                  link = links[0]
+                  binding = re.fullmatch(
+                      rf"Decision: https://github\.com/{re.escape(repo)}/issues/([1-9]\d*)#issuecomment-([1-9]\d*)"
+                      rf"\n\n<!-- factory-inbox:v1:{plan_id}:\1:\2 -->\n?", link["body"])
+                  if not binding:
+                      return None
+                  inbox_number, card_id = map(int, binding.groups())
+                  if inbox_number == number:
+                      return None
+                  inbox = api(f"{issues}/{inbox_number}")
+                  if ("pull_request" in inbox or inbox["state"] != "open" or not bot(inbox)
+                          or inbox["title"] != "Decisions" or inbox["body"] != "<!-- factory-decisions-inbox:v1 -->"):
+                      return None
+                  inbox_entries = comments(inbox_number)
+                  source = f"Source: https://github.com/{repo}/issues/{number}#issuecomment-{plan_id}"
+                  cards = [c for c in inbox_entries if bot(c) and
+                           (marker in c["body"] or source in c["body"].splitlines())]
+                  if len(cards) != 1 or identifier(cards[0]) != card_id:
+                      return None
+                  card = cards[0]
+                  # Comment IDs establish publication order within one API timestamp second.
+                  if not (plan_id < card_id < identifier(link)
+                          and timestamp(plan_comment) <= timestamp(card) <= timestamp(link)):
+                      return None
+                  if briefs and (briefs[0]["body"].removesuffix("\n") != commands_only or
+                                 identifier(briefs[0]) >= card_id or timestamp(briefs[0]) > timestamp(card)):
+                      return None
+                  if briefs and any(c["user"].get("login") == owner and immutable(c)
+                                    and timestamp(briefs[0]) < timestamp(c) <= timestamp(card)
+                                    and reply(c, number, False) for c in entries):
+                      return None
+                  collapsed = re.fullmatch(r"✅ Decided: ([ABC]) \((\d{4}-\d\d-\d\d)\)\n\n" + re.escape(marker), card["body"])
+                  if (not collapsed or immutable(card) or card["updated_at"] < timestamp(link)
+                          or not recommendation(plan)):
+                      return None
+                  read_reactions = True
+              else:
+                  if not briefs or not labels & {"needs:decision", "decision:made"}:
+                      return None
+                  card = briefs[0]
+                  read_reactions = card["body"].removesuffix("\n") == reaction_brief
+
+              events = set()
+              for kind, items in (("source", entries), ("inbox", inbox_entries)):
+                  for c in items:
+                      if c["user"].get("login") != owner or not immutable(c) or timestamp(c) <= timestamp(card):
+                          continue
+                      choice = reply(c, number, kind == "inbox")
+                      if choice == "reject":
+                          return None
+                      if choice:
+                          events.add((timestamp(c), kind, identifier(c), choice))
+              if read_reactions:
+                  mapping = {"+1": "recommendation", "rocket": "A", "tada": "B", "heart": "C",
+                             "-1": "hold", "confused": "question"}
+                  for r in pages(f"{issues}/comments/{identifier(card)}/reactions?per_page=100"):
+                      event_id, when, content, login = identifier(r), timestamp(r), r["content"], r["user"]["login"]
+                      if not isinstance(content, str) or not isinstance(login, str):
+                          raise ValueError("Invalid reaction.")
+                      if login == owner and when >= timestamp(card) and content in mapping:
+                          events.add((when, "reaction", event_id, mapping[content]))
+                  live = api(f"{issues}/comments/{identifier(card)}")
+                  if not bot(live) or any(live[k] != card[k] for k in ("id", "issue_url", "body", "created_at", "updated_at")):
+                      return None
+              if not events:
+                  return None
+              latest = max(e[0] for e in events)
+              matches = [e for e in events if e[0] == latest]
+              if len(matches) != 1:
+                  return None
+              when, kind, event_id, letter = matches[0]
+              if not links and kind == "source":
+                  commands = {value for _, site, _, value in events if site == "source"
+                              and value in [*"ABC"[:len(plan["options"])], "recommendation"]}
+                  if len(commands) != 1:
+                      return None
+              if letter == "recommendation":
+                  # Legacy /approve approves the published prose, not a guessed option.
+                  if not links and kind == "source" and plan["recommendation"].strip():
+                      return kind, event_id, "recommendation"
+                  letter = recommendation(plan)
+              if letter not in list("ABC"[:len(plan["options"])]):
+                  return None
+              if links:
+                  if collapsed.groups() != (letter, when[:10]):
+                      return None
+                  prefix = f"<!-- factory-answer:v1:{plan_id}:{card_id}:"
+                  receipt = f"{prefix}{kind}:{event_id}:{letter} -->"
+                  receipts = [c for c in entries if bot(c) and prefix in c["body"]]
+                  pattern = (r"Recorded your choice: ([ABC]) \(\d{4}-\d\d-\d\d\)\.\n\n" + re.escape(prefix)
+                             + r"(?:reaction|source|inbox):[1-9]\d*:\1 -->")
+                  if not receipts or not all(immutable(c) and re.fullmatch(pattern, c["body"]) for c in receipts):
+                      return None
+                  last = max(receipts, key=lambda c: (timestamp(c), identifier(c)))
+                  if (not immutable(last) or timestamp(last) < when or
+                          last["body"] != f"Recorded your choice: {letter} ({when[:10]}).\n\n{receipt}"):
+                      return None
+              elif kind == "reaction":
+                  ack = f"<!-- factory-reaction-ack:v1:{plan_id}:{event_id} -->"
+                  if not any(bot(c) and immutable(c) and c["body"].removesuffix("\n").split("\n")[-1] == ack
+                             for c in entries):
+                      return None
+              return kind, event_id, letter
+
+          def eligible(number):
+              issue = api(f"{issues}/{number}")
+              labels = {label["name"] for label in issue["labels"]}
+              if ("pull_request" in issue or issue["state"] != "open" or issue["user"]["login"] not in allowed
+                      or "plan:posted" not in labels or labels & {"factory:halt", "factory:parked", "factory:rejected"}
+                      or any(a["login"] != owner for a in issue["assignees"])):
+                  return None
+              entries = comments(number)
+              plans = [c for c in entries if bot(c) and "Factory plan (v1)" in c["body"]]
+              if len(plans) != 1 or not immutable(plans[0]):
+                  return None
+              posted = plans[0]
+              if any(c["user"].get("login") == owner and immutable(c) and c["body"].strip() == "/reject"
+                     and timestamp(c) > timestamp(posted) for c in entries):
+                  return None
+              body = issue["body"]
+              input_marker = f'<!-- factory-input:v2:{digest(issue["title"])}:{digest(body)} -->'
+              if sum(bot(c) and immutable(c) and c["body"] == input_marker for c in entries) != 1:
+                  return None
+              query = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){issue(number:$number){lastEditedAt}}}"
+              edits = api("graphql", "-f", "query=" + query, "-f", "owner=" + repo.split("/")[0],
+                          "-f", "name=" + repo.split("/")[1], "-F", f"number={number}")
+              last_edit = edits["data"]["repository"]["issue"]["lastEditedAt"]
+              if edits.get("errors") or (last_edit is not None and last_edit >= timestamp(posted)):
+                  return None
+              headings = ["Problem", "Desired outcome", "Acceptance criteria", "Sensitive areas"]
+              sensitive = ["Data or privacy", "Money or billing", "Authentication or authorization"]
+              if any(len(re.findall(r"^### " + h + r"\s*$", body, re.M)) != 1 for h in headings):
+                  return None
+              if any(len(re.findall(r"^- \[[ xX]\] " + s + r"\s*$", body, re.M)) != 1 for s in sensitive):
+                  return None
+              raw = re.search(r"```json\s*\n(.*?)\n```", posted["body"], re.S)
+              if not raw:
+                  return None
+              plan = json.loads(raw[1])
+              if plan["risk"] not in ("low", "medium", "high") or type(plan["decision_needed"]) is not bool:
+                  return None
+              if plan["decision_needed"]:
+                  answer = decision(number, entries, posted, plan, labels)
+                  if answer:
+                      return identifier(posted), answer, os.environ["SENSITIVE_MODEL"]
+              elif ("needs:decision" not in labels and plan["risk"] != "high" and
+                    not any(re.search(r"^- \[[xX]\] " + s + r"\s*$", body, re.M) for s in sensitive)):
+                  return identifier(posted), None, os.environ["IMPLEMENTER_MODEL"]
+              return None
+
+          if os.environ["EVENT_NAME"] == "issue_comment":
+              numbers = [int(os.environ["ISSUE_NUMBER"])]
+          else:
+              numbers = [i["number"] for i in pages(f"{issues}?state=open&labels=plan%3Aposted&per_page=100")
+                         if "pull_request" not in i]
+          failed = False
+          for number in numbers:
+              try:
+                  if type(number) is not int or number <= 0:
+                      raise ValueError("Invalid issue number.")
+                  approved = eligible(number)
+                  if not approved or eligible(number) != approved:
+                      continue
+                  model = approved[-1]
+                  if not model:
+                      raise ValueError("Missing assignment model.")
+                  payload = {"assignees": ["copilot-swe-agent[bot]"],
+                             "agent_assignment": {"base_branch": "main", "model": model}}
+                  result = api("--method", "POST", f"{issues}/{number}/assignees", "--input", "-",
+                               payload=json.dumps(payload))
+                  if not any(a.get("id") == 198982749 or a.get("login") == "copilot-swe-agent[bot]"
+                             for a in result["assignees"]):
+                      raise ValueError("Assignment not confirmed.")
+              except (KeyError, TypeError, ValueError, OSError, subprocess.SubprocessError):
+                  print(f"::error::Could not verify or assign issue #{number}.")
+                  failed = True
+          sys.exit(int(failed))
+          PY

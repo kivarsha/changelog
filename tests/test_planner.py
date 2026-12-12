@@ -200,6 +200,7 @@ class InboxTests(unittest.TestCase):
         self.plan = parse_plan(json.dumps(example() | dict(decision_needed=True, question="Which?",
                                options=["One", "Two"], recommendation="B")))
         self.body = inbox.card_body(self.repo, 5, self.plan, 10)
+        self.plan_comment = self.comment(5, 10, "Factory plan (v1)", age=1)
         self.card = self.comment(17, 15, self.body)
         self.link = self.comment(5, 16, inbox.source_body(self.repo, 17, 10, 15))
 
@@ -222,7 +223,7 @@ class InboxTests(unittest.TestCase):
             gh.assert_called_once()
 
     def ensure(self, source, cards):
-        return inbox.ensure_card(self.repo, self.box, self.issue, self.plan, 10, source, cards)
+        return inbox.ensure_card(self.repo, self.box, self.issue, self.plan, 10, [self.plan_comment, *source], cards)
 
     def test_new_card_has_no_ping_and_can_recover_after_either_write(self):
         self.assertNotIn("@", self.body)
@@ -241,18 +242,34 @@ class InboxTests(unittest.TestCase):
 
     def test_suspect_card_or_link_never_produces_another_card(self):
         collapsed = self.card | {"body": "✅ Decided: B (2026-01-03)\n\n<!-- factory-decision:v2:10 -->",
-                                 "updated_at": "later"}
+                                 "updated_at": self.link["created_at"]}
         with patch.object(inbox, "_post") as post:
             self.assertEqual(self.ensure([self.link], [collapsed]), collapsed)
             for source, cards in (
                 ([], [collapsed]), ([], [self.card | {"updated_at": "later"}]), ([self.link], []),
                 ([self.link | {"updated_at": "later"}], [self.card]), ([], [self.card, self.card]),
+                ([self.link | {"id": 14}], [self.card]), ([], [self.card | {"id": 9}]),
+                ([self.link], [collapsed | {"updated_at": self.plan_comment["created_at"]}]),
                 ([self.link | {"body": self.link["body"].replace("#issuecomment-15", "#issuecomment-55")}], [self.card]),
                 ([], [self.card | {"body": self.body.replace("Which?", "Altered?")}]),
                 ([self.comment(5, 16, "<!-- factory-decision:v2:10 -->")], []),
             ):
                 with self.subTest(source=source, cards=cards), self.assertRaises(ValueError):
                     self.ensure(source, cards)
+            post.assert_not_called()
+
+    def test_only_pristine_unanswered_command_brief_can_migrate(self):
+        body = inbox.legacy_command_body(self.plan, 10)
+        legacy = self.comment(5, 12, body, age=0.5)
+        with patch.object(inbox, "_post", side_effect=[self.card, self.link]) as post:
+            self.assertEqual(self.ensure([legacy], []), self.card)
+            self.assertEqual(post.call_count, 2)
+        reply = self.comment(5, 13, "/approve", age=0.25) | {"user": {"login": "kivarsha"}}
+        with patch.object(inbox, "_post") as post:
+            for entries in ([legacy, reply], [legacy | {"updated_at": "later"}],
+                            [legacy | {"body": decision_brief(self.plan, 10)}], [legacy, legacy]):
+                with self.subTest(entries=entries), self.assertRaises(ValueError):
+                    self.ensure(entries, [])
             post.assert_not_called()
 
     def test_single_delayed_batch_and_immediate_urgent_notice(self):
