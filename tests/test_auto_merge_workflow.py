@@ -153,7 +153,8 @@ class AutoMergeWorkflowTests(unittest.TestCase):
     def test_completed_copilot_draft_requires_current_green_checks(self):
         pull = self.eligible_pull(draft=True, assignees=[{"id": 198982749}])
         timeline = [
-            {"event": "copilot_work_started", "created_at": "2026-01-01T00:00:00Z"},
+            {"event": "copilot_work_started", "created_at": "2026-01-01T00:00:00Z",
+             "performed_via_github_app": {"id": 1143301}},
             {"event": "copilot_work_finished", "created_at": "2026-01-01T00:01:00Z",
              "performed_via_github_app": {"id": 1143301}},
         ]
@@ -167,6 +168,7 @@ class AutoMergeWorkflowTests(unittest.TestCase):
                          "body": "@copilot please revise"}],
             [timeline[0], timeline[1] | {"performed_via_github_app": {"id": 1}}],
             [timeline[0], timeline[1], timeline[1]],
+            [timeline[0], timeline[1], timeline[0] | {"created_at": "2026-01-01T00:00:30Z"}],
         ):
             status, calls = self.execute(pull, timeline=invalid)
             self.assertEqual((status, calls), (0, []))

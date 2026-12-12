@@ -66,6 +66,9 @@ jobs:
                 [$events[] | select(.event == "copilot_work_started" or .event == "copilot_work_finished")] as $work |
                 if ($work | length) == 0 then false else
                   ($work | map(.created_at) | max) as $latest |
+                  (all($work[]; .performed_via_github_app.id == 1143301) and
+                   ([$work[] | select(.event == "copilot_work_started")] | length) ==
+                   ([$work[] | select(.event == "copilot_work_finished")] | length)) and
                   ([$work[] | select(.created_at == $latest)] |
                     length == 1 and .[0].event == "copilot_work_finished" and
                     .[0].performed_via_github_app.id == 1143301) and
