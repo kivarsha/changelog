@@ -15,6 +15,11 @@ once per rolling day when a reported stall persists for two hours. Dispatch
 the existing merger, assignment and decision-reminder controllers; they retain
 their own gates. Emit structured metric events for actions.
 
+Check `factory:parked` issues daily. Verify one unedited bot notice bound
+to the current parking event (format in `AGENTS.md`). Remove only the parked
+label when the dependency is completed or the specified decision is answered.
+Skip halted issues. Only the owner clears a halt.
+
 ## Consequences
 The watchdog cannot create PRs, merge, close work, or bypass existing
 controllers. Automated repair requires a separately verified agent trigger.

@@ -250,7 +250,7 @@ def process_issues(repo, now, assign_enabled):
         for issue in ideas:
             labels = {label["name"] for label in issue["labels"]}
             if ("pull_request" in issue or issue["assignees"] or
-                    labels & {"needs:decision", "factory:halt", "factory:rejected"}):
+                    labels & {"needs:decision", "factory:halt", "factory:parked", "factory:rejected"}):
                 continue
             if age(now, label_since(repo, issue["number"], "plan:posted")) >= timedelta(hours=1):
                 run("workflow", "run", "factory-assign.yml", "--repo", repo, "--ref", "main")
@@ -258,7 +258,8 @@ def process_issues(repo, now, assign_enabled):
                 break
     decisions = api(f"repos/{repo}/issues?state=open&labels=needs%3Adecision&per_page=100", paginate=True)
     for issue in decisions:
-        if "pull_request" not in issue and age(now, label_since(repo, issue["number"], "needs:decision")) >= timedelta(hours=48):
+        if ("pull_request" not in issue and not any(label["name"] == "factory:halt" for label in issue["labels"])
+                and age(now, label_since(repo, issue["number"], "needs:decision")) >= timedelta(hours=48)):
             run("workflow", "run", "factory-decisions.yml", "--repo", repo, "--ref", "main")
             metric("decision_reconcile_requested", issue["number"])
             break
@@ -293,6 +294,11 @@ def main():
     allowed = json.loads(os.environ["FACTORY_ALLOWED_AUTHORS"])
     if not isinstance(allowed, list) or not allowed or not all(isinstance(user, str) for user in allowed):
         raise ValueError("invalid author allowlist")
+    if os.environ.get("FACTORY_CHECK_PARKED") == "true":
+        from scripts.factory.parking import sweep
+
+        sweep(repo, set(allowed))
+        return
     now = datetime.now(timezone.utc)
     failures = []
     found = {}

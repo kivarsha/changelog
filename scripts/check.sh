@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+runtime_lib="$(swiftc -print-target-info | jq -r '.paths.runtimeLibraryPaths[0]')"
+export LINUX_SOURCEKIT_LIB_PATH="$runtime_lib/../.."
+
+gitleaks git --no-banner --redact=100 --log-level error
+gitleaks dir --no-banner --redact=100 --log-level error .
+shopt -s nullglob
+workflows=(.github/workflows/*.yml)
+ordinary=()
+for workflow in "${workflows[@]}"; do
+  [[ "$workflow" == .github/workflows/factory-planner.lock.yml ]] || ordinary+=("$workflow")
+done
+actionlint "${ordinary[@]}"
+actionlint -ignore 'property "workflow_(ref|sha)" is not defined' \
+  -ignore 'unexpected key "cache-mode" for "job" section' \
+  -ignore 'unexpected key "queue" for "concurrency" section' \
+  .github/workflows/factory-planner.lock.yml
+zizmor --offline .github/workflows
+if grep -R -nE '^[[:space:]]*pull_request_target:' .github/workflows --include='*.yml'; then
+  echo "Public workflows must not use pull_request_target." >&2
+  exit 1
+fi
+
+lock=.github/workflows/factory-planner.lock.yml
+original="$(mktemp)"
+cp "$lock" "$original"
+trap 'cp "$original" "$lock"; rm -f "$original"' EXIT
+gh-aw compile factory-planner --action-tag 8320375318b28229673a6b518c5208d774f7f30c \
+  --no-check-update --no-logo --actionlint=false --zizmor=false
+sed -i 's|github/gh-aw/actions/setup@8320375318b28229673a6b518c5208d774f7f30c # 8320375318b28229673a6b518c5208d774f7f30c|github/gh-aw/actions/setup@8320375318b28229673a6b518c5208d774f7f30c|g' "$lock"
+diff -u "$original" "$lock"
+cp "$original" "$lock"
+rm -f "$original"
+trap - EXIT
+
+swift build --package-path Packages/Core
+swift test --package-path Packages/Core --enable-code-coverage
+python3 -m unittest discover -s tests -v
+ruby tests/workflow_invariants_test.rb
+swift format lint --strict --recursive App Packages/Core/Sources Packages/Core/Tests
+boundary="$(mktemp -d)"
+trap 'rm -rf "$boundary"' EXIT
+mkdir -p "$boundary/Packages/Core/Sources"
+canary="$boundary/Packages/Core/Sources/BoundaryCanary.swift"
+for content in 'import SwiftUI' $'#if canImport(UIKit)\n#endif'; do
+  printf '%s\n' "$content" > "$canary"
+  if swiftlint lint --strict "$canary" > "$boundary/output" 2>&1; then
+    echo "Core boundary rule did not reject its test input" >&2
+    exit 1
+  fi
+  grep -q 'core_framework_boundary' "$boundary/output"
+done
+rm -rf "$boundary"
+trap - EXIT
+swiftlint lint --strict

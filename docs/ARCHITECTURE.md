@@ -74,7 +74,8 @@ required checks. Other majors stay blocked until Copilot assigned and reports
 release-note review; Firebase SDK majors need owner decision. Assignment stays
 disabled until its environment PAT passes separate isolation check.
 
-New decision briefs share one pinned **Decisions** issue. Each source gets
+New decision briefs share one pinned **Decisions** issue
+([ADR 0014](decisions/0014-decision-inbox.md)). Each source gets
 a link to its inbox comment without a mention. The inbox batches notices for
 30 minutes; urgent or blocking decisions can notify the owner immediately.
 The rolling report links the inbox and waiting issues. Legacy source briefs
@@ -86,13 +87,17 @@ These other escalation paths are not yet verified.
 Only `kivarsha` answers: 👍 accepts the recommended letter, 🚀 selects A,
 🎉 selects B, ❤️ selects C, 👎 holds, and 😕 asks a question. 👀 acknowledges
 receipt only. The owner can also post `/decide A` or `/approve` on the source,
-or `/decide kivarsha/changelog#34 A` or `/approve kivarsha/changelog#34` in
-the inbox. The controller polls every five minutes; GitHub may delay it.
+or `/decide #34 A` or `/approve #34` in the inbox. Fully qualified references
+such as `kivarsha/changelog#34` also work. The controller polls every five
+minutes; GitHub may delay it.
 The latest inbox decision wins. Tied answers need clarification.
+For legacy source briefs, remove conflicting command replies before retrying.
+A sole `/reject` answers the question for status and parking but never authorizes assignment.
 
 `needs:decision` and `decision:made` show status, not authorization. The
-isolated assignment job reads the live owner answer and its source plan
-before assigning. A hold, question, or ambiguous answer blocks assignment.
+isolated assignment job rechecks the issue, edit state, source plan and live
+owner answer before assigning. Neither a label nor unparking grants approval.
+A hold, question, or ambiguous answer blocks assignment.
 High risk and checked sensitive areas still require a decision pending #38.
 GitHub has no atomic check-and-assign operation: a later hold cannot cancel
 an already-started session.
@@ -100,11 +105,13 @@ an already-started session.
 An answer clears `factory:parked` only for a decision-specific deferral.
 The bot's unedited parking notice must identify the active parking label
 event and say `Resume when: the owner answers plan comment <plan-id>.`
+The daily watchdog sends these parks to the decision controller so it checks
+both source and inbox answers. The watchdog checks completed dependencies itself.
 An isolation check, dependency, unknown condition or `factory:halt` remains
 in force after the owner answers.
 
-If plan verification fails, workflow
-removes its own unverified plan comment. Allowlisted author can add label to
+If plan verification fails, the workflow removes its own unverified plan
+comment. An allowlisted author can add the label to
 retry planning, but prior decision brief blocks replanning, so old reply
 cannot authorize new plan. Then use new issue. Recovery still needs
 end-to-end test.

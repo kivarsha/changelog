@@ -132,8 +132,8 @@ jobs:
           def reply(comment, number, shared):
               body = comment["body"].strip()
               if shared:
-                  target = re.escape(f"{repo}#{number}")
-                  match = re.fullmatch(rf"(/decide|/approve|/reject|/hold|/question) {target}( .*)?", body)
+                  target = rf"(?:{re.escape(repo)})?#{number}"
+                  match = re.fullmatch(rf"(/decide|/approve|/reject|/hold|/question) {target}(\s[\s\S]*)?", body)
                   if not match:
                       return None
                   body = match[1] + (match[2] or "")
@@ -338,7 +338,7 @@ jobs:
               if len(plans) != 1 or not immutable(plans[0]):
                   return None
               posted = plans[0]
-              if any(c["user"].get("login") == owner and immutable(c) and c["body"].strip() == "/reject"
+              if any((c["user"].get("login") or "").lower() == owner and immutable(c) and c["body"].strip() == "/reject"
                      and timestamp(c) > timestamp(posted) for c in entries):
                   return None
               body = issue["body"]
@@ -383,9 +383,13 @@ jobs:
                   if type(number) is not int or number <= 0:
                       raise ValueError("Invalid issue number.")
                   approved = eligible(number)
-                  if not approved or eligible(number) != approved:
+                  if not approved:
                       continue
-                  model = approved[-1]
+                  live = eligible(number)
+                  # Recompute the tier; never switch an already authorized decision to a different answer.
+                  if not live or (approved[1] is not None and live != approved):
+                      continue
+                  model = live[-1]
                   if not model:
                       raise ValueError("Missing assignment model.")
                   payload = {"assignees": ["copilot-swe-agent[bot]"],

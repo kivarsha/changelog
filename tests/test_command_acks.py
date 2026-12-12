@@ -24,7 +24,7 @@ class CommandAcknowledgmentTests(unittest.TestCase):
         cls.script = cls.job["steps"][0]["run"]
 
     def run_ack(self, body="/decide A", *, edited=False, enabled=False, existing=False, outsider=False,
-                conflicting=False, inbox=False, linked=False, made=False):
+                conflicting=False, inbox=False, linked=False, label="needs:decision"):
         plan = example() | {"decision_needed": True, "options": ["One", "Two"]}
         timestamp = "2026-01-03T00:00:00Z"
         comment = {"id": 90, "user": {"login": "other" if outsider else "kivarsha"},
@@ -48,7 +48,7 @@ class CommandAcknowledgmentTests(unittest.TestCase):
             root = Path(directory)
             (root / "comment").write_text(json.dumps(comment))
             (root / "pages").write_text(json.dumps([comments]))
-            issue = {"state": "open", "labels": [{"name": "decision:made" if made else "needs:decision"}]}
+            issue = {"state": "open", "labels": [{"name": label}]}
             if inbox:
                 issue.update(user={"id": 41898282}, body="<!-- factory-decisions-inbox:v1 -->")
             (root / "issue").write_text(json.dumps(issue))
@@ -86,7 +86,7 @@ class CommandAcknowledgmentTests(unittest.TestCase):
         self.assertIn("Future assignment is stopped", log)
 
     def test_invalid_and_edited_commands_are_not_accepted(self):
-        for kwargs in ({"body": "/decide C"}, {"edited": True}, {"conflicting": True}):
+        for kwargs in ({"body": "/decide C"}, {"edited": True}, {"conflicting": True}, {"label": "unrelated"}):
             status, log = self.run_ack(**kwargs)
             self.assertEqual(status, 0)
             self.assertIn("content=confused", log)
@@ -110,6 +110,6 @@ class CommandAcknowledgmentTests(unittest.TestCase):
             self.assertNotIn("body=", log)
 
     def test_legacy_ack_survives_label_reconciliation(self):
-        status, log = self.run_ack(made=True)
+        status, log = self.run_ack(label="decision:made")
         self.assertEqual(status, 0)
         self.assertIn("content=+1", log)

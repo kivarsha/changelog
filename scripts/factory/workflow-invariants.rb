@@ -6,7 +6,7 @@ require "open3"
 require "yaml"
 
 module FactoryWorkflowInvariants
-  CONTROL_PLANE = %r{\A(?:CODEOWNERS\z|\.gitleaks[^/]*\z|\.swiftlint[^/]*\z|(?:[^/]+/)*factory\.(?:json|ya?ml)\z|config/factory/|scripts/(?:factory/|repo-settings/|install-ci-tools\.sh\z)|\.github/|tests/(?:workflow_invariants_test\.rb|test_(?:assignment_isolation|auto_merge_workflow|canary_probe|ci_concurrency|command_acks|decision_reactions|decisions|factory_assignment|diff_inventory|grant|planner|privacy|register_merge_app|repo_settings|watchdog)\.py)\z)}i.freeze
+  CONTROL_PLANE = %r{\A(?:CODEOWNERS\z|\.gitleaks[^/]*\z|\.swiftlint[^/]*\z|(?:[^/]+/)*factory\.(?:json|ya?ml)\z|config/factory/|scripts/(?:factory/|repo-settings/|install-ci-tools\.sh\z|check\.sh\z)|\.github/|tests/(?:workflow_invariants_test\.rb|test_(?:agent_checks|assignment_isolation|auto_merge_workflow|canary_probe|ci_concurrency|command_acks|decision_reactions|decisions|factory_assignment|diff_inventory|grant|planner|privacy|register_merge_app|repo_settings|watchdog)\.py)\z)}i.freeze
   REQUIRED_JOBS = { ".github/workflows/ci.yml" => %w[ci-core], ".github/workflows/ci-ios.yml" => %w[ci-ios] }.freeze
   LEVELS = { "none" => 0, "read" => 1, "write" => 2 }.freeze
 

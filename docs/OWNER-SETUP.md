@@ -74,8 +74,8 @@ The source issue links to your brief. Expect one inbox mention for a
 checks reactions every five minutes, though GitHub may delay a run. Your
 latest reaction counts. If two answers tie, remove the one you don’t want.
 
-To answer by comment, use `/decide kivarsha/changelog#34 A` or
-`/approve kivarsha/changelog#34` in the inbox. Substitute your issue number.
+To answer by comment, use `/decide #34 A` or `/approve #34` in the inbox.
+Substitute your source issue number. The full `kivarsha/changelog#34` reference also works.
 On the source issue, use `/decide A`, `/decide B`, `/decide C` or `/approve`.
 After you decide, the brief shows your choice and the date. If Copilot has
 already started, putting the issue on hold won’t stop that session.

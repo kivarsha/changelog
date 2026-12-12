@@ -37,12 +37,27 @@ class AdmissionTests(unittest.TestCase):
 
 
 class PlanTests(unittest.TestCase):
+    def test_decision_routing_does_not_assign_the_owner(self):
+        workflows = Path(__file__).resolve().parents[1] / ".github/workflows"
+        for path in (workflows / "factory-planner.md", workflows / "factory-planner.lock.yml"):
+            result = subprocess.run(
+                ["ruby", "-ryaml", "-e",
+                 'text = File.read(ARGV[0]); text = text.split("---", 3)[1] if ARGV[0].end_with?(".md"); '
+                 'steps = YAML.safe_load(text)["jobs"]["route"]["steps"]; '
+                 'puts steps.map { |s| s["run"] }.compact.join("\\n")', str(path)],
+                check=True, stdout=subprocess.PIPE, text=True,
+            )
+            self.assertIn("--add-label needs:decision", result.stdout)
+            self.assertNotIn("--add-assignee", result.stdout)
+
     def test_form_sensitive_options_force_a_decision(self):
         form = ("### Problem\nx\n### Desired outcome\nx\n### Acceptance criteria\nx\n"
                 "### Sensitive areas\n- [ ] Data or privacy\n- [ ] Money or billing\n"
                 "- [ ] Authentication or authorization\n")
         self.assertFalse(form_requires_decision(form))
-        self.assertTrue(form_requires_decision(form.replace("[ ] Data", "[x] Data")))
+        for area in ("Data or privacy", "Money or billing", "Authentication or authorization"):
+            with self.subTest(area=area):
+                self.assertTrue(form_requires_decision(form.replace(f"[ ] {area}", f"[x] {area}")))
         with self.assertRaises(InvalidPlan):
             form_requires_decision(form.replace("### Sensitive areas", "### Other"))
 

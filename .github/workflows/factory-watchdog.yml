@@ -2,6 +2,7 @@ name: Factory watchdog
 on:
   schedule:
     - cron: '*/30 * * * *'
+    - cron: '17 4 * * *'
   workflow_dispatch:
     inputs:
       probe_pr:
@@ -37,4 +38,5 @@ jobs:
           FACTORY_ALLOWED_AUTHORS: ${{ vars.FACTORY_ALLOWED_AUTHORS || '["kivarsha"]' }}
           FACTORY_ASSIGN_ENABLED: ${{ vars.FACTORY_ASSIGN_ENABLED }}
           FACTORY_PROBE_PR: ${{ inputs.probe_pr }}
+          FACTORY_CHECK_PARKED: ${{ github.event.schedule == '17 4 * * *' }}
         run: python3 -m scripts.factory.watchdog

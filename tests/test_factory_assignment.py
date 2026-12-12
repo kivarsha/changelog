@@ -32,7 +32,8 @@ class AssignmentWorkflowTests(unittest.TestCase):
     def run_assignment(self, issue, comments, edited_at=None, missing_assignment=False,
                        sweep_failure=False, sweep_read_failure=False, expected_model="gpt-6.2-sol",
                        missing_model=False, reactions=None, invalid_reactions=False,
-                       inbox=None, cards=(), next_reactions=None, next_comments=None, live_card=None, inboxes=None):
+                       inbox=None, cards=(), next_reactions=None, next_comments=None, next_issue=None,
+                       live_card=None, inboxes=None):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             def at_issue(items, number):
@@ -54,10 +55,17 @@ class AssignmentWorkflowTests(unittest.TestCase):
                 if changes is not None:
                     (root / f"next_{name}.json").write_text(json.dumps([
                         at_issue(changes, 7) if name == "comments" else changes]))
+            if next_issue is not None:
+                (root / "next_issue.json").write_text(json.dumps(next_issue))
             (root / "edits.json").write_text(json.dumps({"data": {"repository": {"issue": {"lastEditedAt": edited_at}}}}))
             mock = root / "gh"
             mock.write_text(
                 "#!/bin/sh\n"
+                "read_fixture() {\n"
+                "  cat \"$FIXTURE_ROOT/$1.json\"\n"
+                "  if [ -f \"$FIXTURE_ROOT/next_$1.json\" ]; then "
+                "mv \"$FIXTURE_ROOT/next_$1.json\" \"$FIXTURE_ROOT/$1.json\"; fi\n"
+                "}\n"
                 "case \"$*\" in\n"
                 "  *--input*) cat > \"$FIXTURE_ROOT/payload.json\"; touch \"$FIXTURE_ROOT/assigned\"; "
                 "case \"$*\" in *issues/8/assignees*) touch \"$FIXTURE_ROOT/second\"; "
@@ -67,16 +75,12 @@ class AssignmentWorkflowTests(unittest.TestCase):
                 "  *issues/77/comments?*) cat \"$FIXTURE_ROOT/cards.json\" ;;\n"
                 "  *issues/8/comments?*) cat \"$FIXTURE_ROOT/second_comments.json\" ;;\n"
                 "  *issues/77) cat \"$FIXTURE_ROOT/inbox.json\" ;;\n"
-                "  *reactions\\?*) cat \"$FIXTURE_ROOT/reactions.json\"; "
-                "if [ -f \"$FIXTURE_ROOT/next_reactions.json\" ]; then "
-                "mv \"$FIXTURE_ROOT/next_reactions.json\" \"$FIXTURE_ROOT/reactions.json\"; fi ;;\n"
+                "  *reactions\\?*) read_fixture reactions ;;\n"
                 '  *issues/comments/*) cat "$FIXTURE_ROOT/live_${2##*/}.json" ;;\n'
-                "  *comments\\?*) cat \"$FIXTURE_ROOT/comments.json\"; "
-                "if [ -f \"$FIXTURE_ROOT/next_comments.json\" ]; then "
-                "mv \"$FIXTURE_ROOT/next_comments.json\" \"$FIXTURE_ROOT/comments.json\"; fi ;;\n"
+                "  *comments\\?*) read_fixture comments ;;\n"
                 "  *'issues?state=open'*) printf '%s\\n' '[[{\"number\":7},{\"number\":8}]]' ;;\n"
                 "  *'issues?state=all'*) cat \"$FIXTURE_ROOT/inboxes.json\" ;;\n"
-                "  *issues/7*) if [ \"$READ_FAILURE\" = 1 ]; then exit 1; fi; cat \"$FIXTURE_ROOT/issue.json\" ;;\n"
+                "  *issues/7*) if [ \"$READ_FAILURE\" = 1 ]; then exit 1; fi; read_fixture issue ;;\n"
                 "  *) cat \"$FIXTURE_ROOT/issue.json\" ;;\n"
                 "esac\n"
             )
@@ -136,17 +140,22 @@ class AssignmentWorkflowTests(unittest.TestCase):
         self.run_assignment(issue, comments, sweep_failure=True)
         self.run_assignment(issue, comments, sweep_read_failure=True)
         self.assertFalse(self.run_assignment(issue, comments, "2026-01-03T00:00:00Z"))
-        self.assertFalse(self.run_assignment(issue | {"labels": issue["labels"] + [{"name": "factory:halt"}]}, comments))
+        for label in ("factory:halt", "factory:parked", "factory:rejected"):
+            with self.subTest(label=label):
+                self.assertFalse(self.run_assignment(issue | {"labels": issue["labels"] + [{"name": label}]}, comments))
         self.assertFalse(self.run_assignment(issue | {"assignees": [{"login": "copilot-swe-agent[bot]"}]}, comments))
         self.assertFalse(self.run_assignment(issue | {"user": {"login": "outsider"}}, comments))
         self.assertFalse(self.run_assignment(issue, comments + [comments[0]]))
         bad_plan = json.loads(json.dumps(comments))
         bad_plan[0]["body"] = bad_plan[0]["body"].replace('"risk": "low"', '"risk": "high"')
+        made = issue | {"labels": issue["labels"] + [{"name": "decision:made"}]}
         self.assertFalse(self.run_assignment(issue, bad_plan))
+        self.assertFalse(self.run_assignment(made, bad_plan))
         sensitive = FORM.replace("[ ] Data", "[x] Data")
         comments[1]["body"] = ("<!-- factory-input:v2:" + hashlib.sha256(issue["title"].encode()).hexdigest()
                                + ":" + hashlib.sha256(sensitive.encode()).hexdigest() + " -->")
         self.assertFalse(self.run_assignment(issue | {"body": sensitive}, comments))
+        self.assertFalse(self.run_assignment(made | {"body": sensitive}, comments))
 
     def test_decision_needs_a_later_unedited_owner_reply(self):
         issue, comments = self.fixture(decision=True)
@@ -161,11 +170,24 @@ class AssignmentWorkflowTests(unittest.TestCase):
         self.assertFalse(self.run_assignment(issue, comments + [reply, newer | {"body": "/approve"}]))
         self.assertTrue(self.run_assignment(issue, comments + [reply, reply], expected_model="gpt-6.2-astra"))
         self.assertFalse(self.run_assignment(issue, comments + [reply | {"body": "/decide C"}]))
+        self.assertFalse(self.run_assignment(issue, comments + [reply | {"body": "Example:\n/decide B\nNot approval."}]))
         self.assertFalse(self.run_assignment(issue, comments + [reply | {"updated_at": "2026-01-04T00:00:00Z"}]))
-        issue["labels"] = [{"name": "plan:posted"}, {"name": "decision:made"}]
-        self.assertTrue(self.run_assignment(issue, comments + [reply], expected_model="gpt-6.2-astra"))
         issue["labels"] = [{"name": "plan:posted"}]
         self.assertFalse(self.run_assignment(issue, comments + [reply]))
+        issue["labels"].append({"name": "decision:made"})
+        self.assertFalse(self.run_assignment(issue, comments))
+        self.assertTrue(self.run_assignment(issue, comments + [reply], expected_model="gpt-6.2-astra"))
+        rejection = reply | {"body": " \t/reject\r\n\x1c", "user": {"login": "KIVARSHA"}}
+        self.assertFalse(self.run_assignment(issue, comments + [rejection]))
+        self.assertFalse(self.run_assignment(issue, comments + [reply, rejection]))
+        self.assertFalse(self.run_assignment(issue, comments + [reply], next_comments=comments))
+        halted = issue | {"labels": issue["labels"] + [{"name": "factory:halt"}]}
+        self.assertFalse(self.run_assignment(issue, comments + [reply], next_issue=halted))
+        parked = issue | {"labels": issue["labels"] + [{"name": "factory:parked"}]}
+        self.assertFalse(self.run_assignment(parked, comments + [reply]))
+        routine_issue, routine_comments = self.fixture()
+        self.assertTrue(self.run_assignment(routine_issue, routine_comments, next_issue=issue,
+                                            next_comments=comments + [reply], expected_model="gpt-6.2-astra"))
 
     def test_reaction_requires_live_owner_choice_and_matching_ack(self):
         issue, comments = self.fixture(decision=True)
@@ -310,6 +332,28 @@ class AssignmentWorkflowTests(unittest.TestCase):
         source_receipt = entries[-1] | {"body": entries[-1]["body"].replace(":inbox:", ":source:")}
         self.assertTrue(self.run_assignment(issue, entries[:-1] + [source_receipt, tied | {"id": 100}],
                                             cards=[card], **args))
+
+    def test_scoped_commands_only_authorize_the_exact_inbox_target(self):
+        issue, entries, card, event, args = self.bound_fixture("inbox")
+        for verb, choice in (("/decide", " A"), ("/approve", "")):
+            for target in ("#7", "kivarsha/changelog#7", "#70", "#07", "other/changelog#7",
+                           "kivarsha/other#7", "kivarsha/changelog#70"):
+                with self.subTest(verb=verb, target=target):
+                    command = event | {"body": f"{verb} {target}{choice}"}
+                    matches = target in ("#7", "kivarsha/changelog#7")
+                    self.assertEqual(self.run_assignment(issue, entries, cards=[card, command], **args), matches)
+                    if matches:
+                        receipt = entries[-1] | {"body": entries[-1]["body"].replace(":inbox:", ":source:")}
+                        self.assertFalse(self.run_assignment(issue, entries[:-1] + [command, receipt], cards=[card], **args))
+
+    def test_multiline_inbox_hold_supersedes_approval_only_on_its_target(self):
+        issue, entries, card, event, args = self.bound_fixture("inbox")
+        approved = event | {"body": "/approve #7"}
+        later = "2026-01-03T00:03:00Z"
+        for target, assign in (("#7", False), ("kivarsha/changelog#7", False), ("#70", True)):
+            with self.subTest(target=target):
+                hold = event | {"id": 102, "created_at": later, "updated_at": later, "body": f"/hold {target}\nreason"}
+                self.assertEqual(self.run_assignment(issue, entries, cards=[card, approved, hold], **args), assign)
 
     def test_rechecks_decision_before_assignment(self):
         issue, entries, card, event, args = self.bound_fixture()

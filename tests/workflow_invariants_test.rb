@@ -120,6 +120,8 @@ class WorkflowInvariantsTest < Minitest::Test
     assert FactoryWorkflowInvariants.control_plane?(["tests/test_command_acks.py"])
     assert FactoryWorkflowInvariants.control_plane?(["tests/test_watchdog.py"])
     assert FactoryWorkflowInvariants.control_plane?(["tests/test_decision_reactions.py"])
+    assert FactoryWorkflowInvariants.control_plane?(["scripts/check.sh"])
+    assert FactoryWorkflowInvariants.control_plane?(["tests/test_agent_checks.py"])
   end
 
   def test_repository_model_policy

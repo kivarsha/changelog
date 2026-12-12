@@ -1,9 +1,9 @@
 name: Factory decision follow-up
 on:
+  issue_comment: # zizmor: ignore[dangerous-triggers] owner-only; main checkout
+    types: [created, edited, deleted]
   schedule:
     - cron: '*/5 * * * *'
-  issue_comment: # zizmor: ignore[dangerous-triggers] live decision state is checked
-    types: [created]
   workflow_run:
     workflows: [Factory Planner]
     types: [completed]
