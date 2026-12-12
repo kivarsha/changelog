@@ -1,4 +1,4 @@
-"""Privacy matching primitives for a future trusted event handler.
+"""Privacy matching primitives for authenticated events.
 
 This module does not fetch events, publish checks, or take remediation actions.
 Callers must obtain the allowlist from a trusted source and never run PR code.
@@ -38,11 +38,14 @@ def check_authorized(
     if not author or _normalize(author) not in allowed:
         return "ignored"
 
-    terms = [_term_pattern(_normalize(term.strip())) for term in denylist().splitlines() if term.strip()]
+    return "passed" if passes(content(), denylist()) else "privacy check failed"
+
+
+def passes(content: str, denylist: str) -> bool:
+    """Scan only after the caller has independently authorized the source."""
+    terms = [_term_pattern(_normalize(term.strip())) for term in denylist.splitlines() if term.strip()]
     if not terms:
         raise ValueError("Privacy check configuration is unavailable.")
 
-    text = _normalize(content())
-    if _EMAIL.search(text) or _PHONE.search(text) or any(term.search(text) for term in terms):
-        return "privacy check failed"
-    return "passed"
+    text = _normalize(content)
+    return not (_EMAIL.search(text) or _PHONE.search(text) or any(term.search(text) for term in terms))

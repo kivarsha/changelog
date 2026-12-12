@@ -16,6 +16,7 @@ class DiffInventoryTests(unittest.TestCase):
     def test_control_plane_paths_are_classified(self):
         for path in (
             ".github/workflows/ci.yml", "scripts/factory/privacy.py", "scripts/repo-settings/apply.sh",
+            "scripts/example.py", "scripts/nested/example.py",
             "tests/test_planner.py", "tests/test_assignment_isolation.py",
             "tests/test_ci_concurrency.py", "tests/test_watchdog.py",
         ):

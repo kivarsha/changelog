@@ -35,6 +35,30 @@ class WorkflowInvariantsTest < Minitest::Test
     refute_empty FactoryWorkflowInvariants.validate(".github/workflows/ci-ios.yml", BASE.sub("ci-ios:", "other:"), BASE, [])
   end
 
+  def test_required_job_with_dependencies_must_run_after_failed_or_skipped_jobs
+    with_needs = BASE.sub("ci-core:", "ci-core:\n    needs: ci-ios")
+    refute_empty check(with_needs)
+    assert_empty check(with_needs.sub("needs: ci-ios", "needs: ci-ios\n    if: always()"))
+    assert_empty check(with_needs.sub("needs: ci-ios", "needs: ci-ios\n    if: ${{ !cancelled() }}"))
+    refute_empty check(with_needs.sub("needs: ci-ios", "needs: ci-ios\n    if: ${{ success() }}"))
+  end
+
+  def test_core_cannot_suppress_base_preflight_or_its_result
+    path = ".github/workflows/ci.yml"
+    base = File.read(File.join(__dir__, "..", path))
+    [
+      ["needs: ci-preflight", "needs: []"],
+      ["if: ${{ !cancelled() }}", "if: 'false'"],
+      ["name: Require preflight", "name: Require preflight\n        continue-on-error: true"],
+      ['run: test "$PREFLIGHT_RESULT" = success', "run: echo ignored"],
+      ["jobs:", "defaults:\n  run:\n    shell: 'true {0}'\njobs:"]
+    ].each do |old, replacement|
+      changed = base.sub(old, replacement)
+      refute_equal base, changed
+      refute_empty FactoryWorkflowInvariants.validate(path, changed, base, [])
+    end
+  end
+
   def test_ios_workflow_runs_on_pull_requests_and_main_pushes
     path = File.join(__dir__, "..", ".github", "workflows", "ci-ios.yml")
     workflow = FactoryWorkflowInvariants.parse(File.read(path))
@@ -48,6 +72,11 @@ class WorkflowInvariantsTest < Minitest::Test
 
   def test_rejects_write_escalation
     refute_empty check(BASE.sub("contents: read", "contents: write"))
+  end
+
+  def test_rejects_ambiguous_permissions_and_step_keys
+    assert_raises(ArgumentError) { check(BASE.sub("permissions: {}", "permissions: write-all\npermissions: {}")) }
+    assert_raises(ArgumentError) { check(BASE.sub("- uses:", "- UsEs:")) }
   end
 
   def test_rejects_unpinned_action
@@ -74,9 +103,10 @@ class WorkflowInvariantsTest < Minitest::Test
   end
 
   def test_requires_verified_main_only_environment_for_secret
-    changed = BASE.sub("runs-on: ubuntu-latest", "runs-on: ubuntu-latest\n    environment: factory\n    env:\n      TOKEN: ${{ secrets.TOKEN }}")
+    changed = BASE.sub("[push]", "[schedule]").sub("runs-on: ubuntu-latest", "runs-on: ubuntu-latest\n    environment: factory\n    env:\n      TOKEN: ${{ secrets.TOKEN }}")
     refute_empty check(changed)
     assert_empty check(changed, ["factory"])
+    refute_empty check(changed.sub("[schedule]", "[push]"), ["factory"])
   end
 
   def test_requires_trusted_environment_on_pull_request_target
@@ -97,6 +127,16 @@ class WorkflowInvariantsTest < Minitest::Test
     changed = BASE.sub("[push]", "[workflow_run]")
     refute_empty check(changed)
     assert_empty check(changed.sub("uses: actions/checkout@#{SHA}", "uses: actions/checkout@#{SHA}\n        with:\n          ref: main"))
+    refute_empty check(changed.sub("uses: actions/checkout@#{SHA}", "uses: Actions/Checkout@#{SHA}\n        with:\n          repository: example/other\n          ref: main"))
+  end
+
+  def test_event_sha_checkout_requires_exclusive_workflow_run_trigger
+    change = BASE.sub("uses: actions/checkout@#{SHA}", "uses: actions/checkout@#{SHA}\n        with:\n          ref: ${{ github.sha }}")
+    ["workflow_run", "[workflow_run]", "{workflow_run: {workflows: [CI]}}"].each do |events|
+      assert_empty check(change.sub("[push]", events))
+    end
+    refute_empty check(change.sub("[push]", "[workflow_run, pull_request]"))
+    refute_empty check(change.sub("[push]", "{workflow_run: {}, pull_request: {}}"))
   end
 
   def test_watchdog_ci_completion_fallback_preserves_main_only_execution
@@ -194,8 +234,8 @@ class WorkflowInvariantsTest < Minitest::Test
   end
 
   def test_other_verified_jobs_cannot_select_key_or_whole_secrets_context
-    job = BASE.sub("runs-on: ubuntu-latest", "environment: factory\n    runs-on: ubuntu-latest")
-    %w[secrets.FACTORY_APP_PRIVATE_KEY secrets.factory_app_private_key
+    job = BASE.sub("[push]", "[schedule]").sub("runs-on: ubuntu-latest", "environment: factory\n    runs-on: ubuntu-latest")
+    %w[secrets.FACTORY_APP_PRIVATE_KEY secrets.factory_app_private_key secrets.FACTORY_CHECK_APP_PRIVATE_KEY
        secrets['FACTORY_APP_PRIVATE_KEY'] secrets[vars.name] toJSON(secrets) secrets.*].each do |expression|
       refute_empty check(job.sub("steps:", "env:\n      KEY: ${{ #{expression} }}\n    steps:"), ["factory"]), expression
     end
@@ -203,6 +243,24 @@ class WorkflowInvariantsTest < Minitest::Test
     refute_empty check(job.sub("steps:", "env:\n      KEY: ${{ format('a}}b', secrets[vars.name]) }}\n    steps:"), ["factory"])
     refute_empty check(job.sub("environment: factory", "environment: ${{ vars.environment }}"))
     refute_empty check(job.sub("environment: factory", "environment: FACTORY-WRITE"))
+  end
+
+  def test_check_key_is_limited_to_the_protected_publisher_token_step
+    path = ".github/workflows/factory-trusted-checks.yml"
+    text = File.read(File.join(__dir__, "..", path))
+    validate = ->(workflow) { FactoryWorkflowInvariants.validate(path, workflow, nil, ["factory"]) }
+    assert_empty validate.call(text)
+    {
+      "publish:" => "other:",
+      "FACTORY_CHECK_APP_PRIVATE_KEY" => "FACTORY_APP_PRIVATE_KEY",
+      "permission-checks: write" => "permission-checks: write\n          permission-contents: write",
+      "secrets.COPILOT_GITHUB_TOKEN" => "secrets.FACTORY_CHECK_APP_PRIVATE_KEY",
+      "needs.evaluate.outputs.report != ''" => "true"
+    }.each do |from, to|
+      changed = text.sub(from, to)
+      refute_equal text, changed
+      refute_empty validate.call(changed), from
+    end
   end
 
   def test_update_job_only_checks_out_trusted_sha_without_credentials
@@ -226,6 +284,7 @@ class WorkflowInvariantsTest < Minitest::Test
 
   def test_flags_control_plane_paths
     assert FactoryWorkflowInvariants.control_plane?(["scripts/repo-settings/apply.sh"])
+    assert FactoryWorkflowInvariants.control_plane?(["scripts/nested/example.py"])
     assert FactoryWorkflowInvariants.control_plane?(["scripts/factory/workflow-invariants.rb"])
     assert FactoryWorkflowInvariants.control_plane?([".github/workflows/ci.yml"])
     assert FactoryWorkflowInvariants.control_plane?([".github/rulesets/main.json"])
