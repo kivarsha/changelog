@@ -6,17 +6,21 @@ import os
 import re
 import subprocess
 import sys
+from urllib.parse import quote
 
+from scripts.factory import parking
 from scripts.factory.planner import InvalidPlan, parse_comment
 from scripts.factory.watchdog import metric
 
 
 _BOT = 41898282
+
+
 def timestamp(value):
     return datetime.fromisoformat(value.replace("Z", "+00:00"))
 
 
-def valid_reply(comment, brief_time, option_count):
+def valid_reply(comment, brief_time, option_count, *, include_reject=False):
     if not isinstance(comment, dict) or not isinstance(comment.get("user"), dict):
         return False
     if comment["user"].get("login", "").casefold() != "kivarsha":
@@ -24,7 +28,7 @@ def valid_reply(comment, brief_time, option_count):
     if comment.get("updated_at") != comment.get("created_at") or timestamp(comment["created_at"]) <= brief_time:
         return False
     body = comment.get("body", "").strip()
-    if body == "/approve":
+    if body == "/approve" or (include_reject and body == "/reject"):
         return True
     match = re.fullmatch(r"/decide ([ABC])", body)
     return bool(match and "ABC".index(match.group(1)) < option_count)
@@ -51,7 +55,10 @@ def state(comments):
     if not plan.decision_needed:
         raise ValueError("not a decision")
     brief_time = timestamp(brief["created_at"])
-    replies = {comment["body"].strip() for comment in comments if valid_reply(comment, brief_time, len(plan.options))}
+    replies = {
+        comment["body"].strip() for comment in comments
+        if valid_reply(comment, brief_time, len(plan.options), include_reject=True)
+    }
     reminded = any(reminder in comment.get("body", "") for comment in bot_comments)
     return plan, brief_time, len(replies) == 1, reminded, len(replies) > 1, plans[0]["id"]
 
@@ -73,10 +80,29 @@ def comments(repo, issue):
     return api(f"repos/{repo}/issues/{issue}/comments?per_page=100", paginate=True)
 
 
+def update_labels(repo, number, labels, answered, issue_comments, plan_id):
+    path = f"repos/{repo}/issues/{number}/labels"
+    wanted, unwanted = ("decision:made", "needs:decision") if answered else ("needs:decision", "decision:made")
+    if wanted not in labels:
+        repo_labels = api(f"repos/{repo}/labels?per_page=100", paginate=True)
+        if not any(label["name"] == wanted for label in repo_labels):
+            color = "146b3a" if answered else "c26b00"
+            subprocess.run(["gh", "label", "create", wanted, "--repo", repo, "--color", color],
+                           check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        subprocess.run(["gh", "api", "--method", "POST", path, "-f", f"labels[]={wanted}"],
+                       check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    if unwanted in labels:
+        subprocess.run(["gh", "api", "--method", "DELETE", f"{path}/{quote(unwanted, safe='')}"],
+                       check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    if answered and "factory:parked" in labels and parking.decision_matches(repo, number, issue_comments, plan_id):
+        subprocess.run(["gh", "api", "--method", "DELETE", f"{path}/factory%3Aparked"],
+                       check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+
+
 def main():
     repo = os.environ["GH_REPO"]
     if sys.argv[1:] == ["remind"]:
-        issues = api(f"repos/{repo}/issues?state=open&labels=needs%3Adecision&per_page=100", paginate=True)
+        issues = api(f"repos/{repo}/issues?state=open&per_page=100", paginate=True)
         allowed = json.loads(os.environ["FACTORY_ALLOWED_AUTHORS"])
         if not isinstance(allowed, list) or not all(isinstance(item, str) for item in allowed):
             raise ValueError("invalid allowlist")
@@ -86,7 +112,12 @@ def main():
                 continue
             number = int(issue["number"])
             try:
-                _, when, answered, reminded, conflicted, plan_id = state(comments(repo, number))
+                labels = {label["name"] for label in issue["labels"]}
+                if "factory:halt" in labels or not labels.intersection({"needs:decision", "decision:made"}):
+                    continue
+                issue_comments = comments(repo, number)
+                _, when, answered, reminded, conflicted, plan_id = state(issue_comments)
+                update_labels(repo, number, labels, answered, issue_comments, plan_id)
                 if not answered and not reminded and datetime.now(timezone.utc) >= when + timedelta(hours=48):
                     message = ("Conflicting replies need resolving; remove superseded replies."
                                if conflicted else
@@ -97,7 +128,7 @@ def main():
                         check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
                     )
                     metric("decision_reminded", number)
-            except (InvalidPlan, KeyError, TypeError, ValueError, subprocess.SubprocessError):
+            except (InvalidPlan, KeyError, RuntimeError, TypeError, ValueError, subprocess.SubprocessError):
                 print(f"Decision follow-up failed for issue #{number}.", file=sys.stderr)
                 failed = True
         if failed:
