@@ -9,6 +9,7 @@ import unittest
 WORKFLOW = Path(__file__).resolve().parents[1] / ".github/workflows/factory-auto-merge.yml"
 SHA = "a" * 40
 BASE = "b" * 40
+OTHER_SHA = "c" * 40
 TRUSTED = ["factory/invariants", "factory/privacy", "factory/plan-scope", "factory/review"]
 ARM = f"pr merge 7 --repo kivarsha/changelog --auto --merge --match-head-commit {SHA}"
 DISARM = "pr merge 7 --repo kivarsha/changelog --disable-auto"
@@ -34,27 +35,35 @@ class AutoMergeWorkflowTests(unittest.TestCase):
     def setUpClass(cls):
         source = subprocess.run(
             ["ruby", "-ryaml", "-rjson", "-e",
-             'puts JSON.generate(YAML.safe_load(File.read(ARGV[0]))["jobs"]["enable"])',
+             'puts JSON.generate(YAML.safe_load(File.read(ARGV[0])))',
              str(WORKFLOW)], check=True, stdout=subprocess.PIPE, text=True,
         )
-        cls.job = json.loads(source.stdout)
+        workflow = json.loads(source.stdout)
+        cls.workflow_run = workflow.get("on", workflow.get("true"))["workflow_run"]
+        cls.job = workflow["jobs"]["enable"]
         cls.steps = {step["name"]: step for step in cls.job["steps"]}
         cls.script = cls.steps["Reconcile native auto-merge"]["run"]
 
     def execute(
-        self, pull, *, run_sha=SHA, conclusion="success", event_name="workflow_run",
-        event_pull_requests=None, associated_prs=None, failed_merge_state=None, using_app=True,
+        self, pull, *, run_sha=SHA, conclusion="success", event_name="workflow_run", run_workflow="CI",
+        event_pull_requests=None, failed_merge_state=None, using_app=True,
         verified=False, timeline=WORK, inline=(), checks=CHECKS, runs=RUNS, after_checks=None,
         after_ready=None, required=("ci-core", "ci-ios"), after_disarm=None, sweep=(7,), ready_timeline=None,
         pins=(), merge_state="CLEAN", after_arm=None, fail_api="", writer="", ready_runs=None, extra_rules=(),
-        ready_rules=None, second_runs=None,
+        ready_rules=None, second_runs=None, second_pull=None,
         links=(), issue=None, issue_comments=(), parked_label_exists=True,
     ):
+        if event_name == "workflow_run" and (
+            run_workflow not in self.workflow_run["workflows"] or "completed" not in self.workflow_run["types"]
+        ):
+            return 0, []
+
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "pull.json").write_text(json.dumps(pull))
+            if second_pull is not None:
+                (root / "pull-8.json").write_text(json.dumps(second_pull))
             (root / "after.json").write_text(json.dumps(failed_merge_state or pull))
-            (root / "associated.json").write_text(json.dumps(associated_prs or [{"number": 7}]))
             for name, value in {
                 "timeline": [timeline], "inline": [inline], "checks": checks,
                 "runs": [{"check_runs": runs, "total_count": len(runs)}],
@@ -81,6 +90,7 @@ class AutoMergeWorkflowTests(unittest.TestCase):
             event = {}
             if event_name == "workflow_run":
                 event["workflow_run"] = {
+                    "name": run_workflow,
                     "pull_requests": event_pull_requests if event_pull_requests is not None else [{"number": 7}],
                     "head_sha": run_sha,
                     "conclusion": conclusion,
@@ -99,17 +109,19 @@ class AutoMergeWorkflowTests(unittest.TestCase):
                 "case \"$*\" in *\"--method POST\"*) printf '%s\\n' \"$*\" >> calls ;; "
                 "*\"comments?\"*) cat issue-comments ;; *\"issues/9\") cat issue ;; "
                 "*) [ \"$PARKED_LABEL_EXISTS\" = true ] ;; esac ;;\n"
-                "      *\"commits/\"*\"/pulls\"*) jq -r '.[].number' \"$FIXTURE_ROOT/associated.json\" ;;\n"
-                "      *\"pulls?state=open\"*) printf '%s\\n' \"$SWEEP\" ;;\n"
-                "      *\"issues/7/timeline?per_page=100\") cat timeline ;;\n"
-                "      *\"pulls/7/comments?per_page=100\") cat inline ;;\n"
+                "      *\"pulls?state=open&base=main&per_page=100\"*) printf '%s\\n' \"$SWEEP\" ;;\n"
+                "      *\"issues/\"*\"/timeline?per_page=100\") cat timeline ;;\n"
+                "      *\"pulls/\"*\"/comments?per_page=100\") cat inline ;;\n"
                 "      *\"rules/branches/main\") cat rules ;;\n"
                 "      'api apps/github-actions --jq .id') echo 15368 ;;\n"
-                f"      *\"commits/{SHA}/check-runs?filter=latest&per_page=100\") cat runs ;;\n"
+                f"      *\"commits/{SHA}/check-runs?filter=latest&per_page=100\"|"
+                f"*\"commits/{OTHER_SHA}/check-runs?filter=latest&per_page=100\") cat runs ;;\n"
                 "      *pulls/7|*pulls/8) nr=${2##*/}; if [ -f failed ]; then cat after.json; "
                 "elif [ -f \"armed-$nr\" ]; then [ \"$FAIL_API\" != after-arm ] && cat after-arm; "
                 "elif [ -f \"disarmed-$nr\" ]; then cat after-disarm; "
-                "elif [ -f ready ]; then cat after-ready; else cat pull.json; fi ;;\n"
+                "elif [ -f \"pull-$nr.json\" ]; then "
+                "if [ -f \"ready-$nr\" ]; then jq '.draft = false' \"pull-$nr.json\"; else cat \"pull-$nr.json\"; fi; "
+                "elif [ -f \"ready-$nr\" ]; then cat after-ready; else cat pull.json; fi ;;\n"
                 "      *) echo \"unmatched API: $*\" >&2; exit 1 ;;\n"
                 "    esac ;;\n"
                 "  label) [ \"$GH_TOKEN\" = workflow-token ] || exit 1; printf '%s\\n' \"$*\" >> calls ;;\n"
@@ -121,7 +133,7 @@ class AutoMergeWorkflowTests(unittest.TestCase):
                 "if [ \"$2\" = 8 ] && [ -f second-runs ]; then mv second-runs runs; fi; "
                 "cat checks; exit 0; fi; printf 'pr %s\\n' \"$*\" >> calls; "
                 "if [ \"$FAIL_MERGE\" = true ]; then touch failed; exit 1; fi; "
-                "case \"$*\" in ready*) touch ready; [ ! -f ready-timeline ] || mv ready-timeline timeline; "
+                "case \"$*\" in ready*) touch \"ready-$2\"; [ ! -f ready-timeline ] || mv ready-timeline timeline; "
                 "[ ! -f ready-rules ] || mv ready-rules rules; "
                 "[ ! -f ready-runs ] || mv ready-runs runs ;; *--match-head-commit*) touch \"armed-$2\" ;; "
                 "*--disable-auto) touch \"disarmed-$2\" ;; esac ;;\n"
@@ -160,19 +172,38 @@ class AutoMergeWorkflowTests(unittest.TestCase):
         pull.update(overrides)
         return pull
 
-    def test_auto_merge_is_enabled_only_for_ci_on_current_head(self):
+    def test_sweep_arms_the_live_head_even_when_trigger_is_stale(self):
         status, calls = self.execute(self.eligible_pull())
         self.assertEqual(status, 0)
         self.assertEqual(calls, [ARM])
 
-        status, calls = self.execute(self.eligible_pull(), run_sha="b" * 40)
-        self.assertEqual(status, 0)
-        self.assertEqual(calls, [])
-
-    def test_falls_back_to_live_pull_requests_by_head_sha(self):
-        status, calls = self.execute(self.eligible_pull(), event_pull_requests=[])
+        status, calls = self.execute(self.eligible_pull(), run_sha=OTHER_SHA, conclusion="failure")
         self.assertEqual(status, 0)
         self.assertEqual(calls, [ARM])
+
+    def test_ios_completion_readies_and_arms_draft_after_ci(self):
+        pull = self.eligible_pull(draft=True, assignees=[{"id": 198982749}])
+        pending_checks = [CHECKS[0], CHECKS[1] | {"state": "IN_PROGRESS"}]
+        pending_runs = [RUNS[0], RUNS[1] | {"status": "in_progress", "conclusion": None}]
+        self.assertEqual(self.execute(pull, checks=pending_checks, runs=pending_runs), (0, []))
+
+        for event_pull_requests in ([{"number": 7}], []):
+            with self.subTest(event_pull_requests=event_pull_requests):
+                self.assertEqual(self.execute(pull, run_workflow="CI iOS", event_pull_requests=event_pull_requests),
+                                 (0, [READY, ARM]))
+
+    def test_surviving_completion_reconciles_both_open_prs(self):
+        pull = self.eligible_pull(draft=True, assignees=[{"id": 198982749}])
+        second = pull | {"head": pull["head"] | {"sha": OTHER_SHA}}
+        # PR 7's pending completion was replaced by PR 8's. Only PR 8's event runs.
+        self.assertEqual(self.execute(pull, run_workflow="CI iOS", run_sha=OTHER_SHA,
+                                      event_pull_requests=[{"number": 8}], sweep=(7, 8), second_pull=second),
+                         (0, [READY, ARM, READY.replace(" 7 ", " 8 "),
+                              ARM.replace(" 7 ", " 8 ").replace(SHA, OTHER_SHA)]))
+        self.assertEqual(self.execute(pull, run_workflow="CI iOS", run_sha=OTHER_SHA, conclusion="failure",
+                                      event_pull_requests=[{"number": 8}], sweep=(7, 8),
+                                      second_pull=second | {"draft": False, "auto_merge": LEGACY}),
+                         (0, [READY, ARM, DISARM.replace(" 7 ", " 8 ")]))
 
     def test_schedule_sweeps_open_pull_requests(self):
         for event in ("schedule", "workflow_dispatch"):

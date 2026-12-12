@@ -15,8 +15,7 @@ module FactoryWorkflowInvariants
   }.freeze
   # Review the entire inline job, including its inputs and entry conditions.
   ASSIGNMENT_JOBS = {
-    [".github/workflows/factory-assign.yml", "assign"] => "300dc5a3a89371cfb689a93aa08eb192e7cb352adcec99515b3a5ff6514d762e",
-    [".github/workflows/factory-dependabot.yml", "assign_major"] => "25f80ad40feb7049cddd2c2afa0d172e84a283c79ac195da15858c2a946f9422",
+    [".github/workflows/factory-assign.yml", "assign"] => "afa41388586a0a6ae502031a9590bd7261ef7ed951794b08632fb9f3f59b3d3d",
     [".github/workflows/factory-canary.yml", "hashes"] => "9edec7411754eefc25a28586061b2ae929c90853f4c893929c33ef4044a7c384",
     [".github/workflows/factory-watchdog.yml", "nudge"] => "ad8575874176feece9866c8984679e42ae49304510c671f58373a63b01af2fb2"
   }.freeze
@@ -125,7 +124,9 @@ module FactoryWorkflowInvariants
     triggers = events.is_a?(Hash) ? events.keys : Array(events)
     allowed = %w[schedule workflow_dispatch]
     ci_completion = events.is_a?(Hash) && events["workflow_run"] == { "workflows" => ["CI"], "types" => ["completed"] }
-    allowed << "workflow_run" if ci_completion && %w[enable update_behind].include?(name)
+    allowed << "workflow_run" if name == "update_behind" && ci_completion
+    allowed << "workflow_run" if name == "enable" && events.is_a?(Hash) &&
+      events["workflow_run"] == { "workflows" => ["CI", "CI iOS"], "types" => ["completed"] }
     errors << "#{path}: untrusted factory-write trigger" unless !triggers.empty? && (triggers - allowed).empty?
     main_guard = "github.ref == 'refs/heads/main'"
     guards = [main_guard]
