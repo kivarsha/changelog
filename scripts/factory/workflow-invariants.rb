@@ -100,7 +100,9 @@ module FactoryWorkflowInvariants
     triggers = events.is_a?(Hash) ? events.keys : Array(events)
     allowed = %w[schedule workflow_dispatch]
     ci_completion = events.is_a?(Hash) && events["workflow_run"] == { "workflows" => ["CI"], "types" => ["completed"] }
-    allowed << "workflow_run" if ci_completion && %w[enable update_behind].include?(name)
+    allowed << "workflow_run" if name == "update_behind" && ci_completion
+    allowed << "workflow_run" if name == "enable" && events.is_a?(Hash) &&
+      events["workflow_run"] == { "workflows" => ["CI", "CI iOS"], "types" => ["completed"] }
     errors << "#{path}: untrusted factory-write trigger" unless !triggers.empty? && (triggers - allowed).empty?
     main_guard = "github.ref == 'refs/heads/main'"
     guards = [main_guard]
