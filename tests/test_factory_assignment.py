@@ -36,7 +36,8 @@ class AssignmentWorkflowTests(unittest.TestCase):
                        inbox=None, cards=(), next_reactions=None, next_comments=None, next_issue=None,
                        live_card=None, inboxes=None, retract_during_overlap=False,
                        queue=None, pulls=None, files=None, linked=None, passes=1,
-                       expected_order=None, limit=3, major=False, other_comments=None, incomplete_files=False):
+                       expected_order=None, limit=3, major=False, other_comments=None, incomplete_files=False,
+                       expected_instructions=None):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             def at_issue(items, number):
@@ -152,6 +153,8 @@ class AssignmentWorkflowTests(unittest.TestCase):
                 self.assertEqual(payload["agent_assignment"]["model"], expected_model)
                 if major:
                     self.assertIn("Factory major review complete.", payload["agent_assignment"]["custom_instructions"])
+                elif expected_instructions is not None:
+                    self.assertEqual(payload["agent_assignment"].get("custom_instructions"), expected_instructions)
             return (root / "assigned").exists()
 
     def fixture(self, decision=False):
@@ -388,6 +391,15 @@ class AssignmentWorkflowTests(unittest.TestCase):
         return (issue, entries + [link, receipt], card, reply,
                 {"inbox": inbox, "expected_model": "gpt-6.2-astra"})
 
+    def test_assignment_kickoff_includes_verified_choice_and_receipt_link(self):
+        issue, entries, card, event, args = self.bound_fixture(letter="B")
+        self.assertTrue(self.run_assignment(
+            issue, entries, cards=[card], reactions=[event | {"content": "hooray"}],
+            expected_instructions="Recorded your choice: B — Two\n"
+                                  "Decision receipt: https://github.com/kivarsha/changelog/issues/7#issuecomment-101",
+            **args,
+        ))
+
     def test_inbox_reaction_needs_live_receipt_and_source_bound_card(self):
         issue, entries, card, event, args = self.bound_fixture()
         reaction = event | {"content": "+1"}
@@ -424,7 +436,12 @@ class AssignmentWorkflowTests(unittest.TestCase):
         corrected = entries[-1] | {"id": 103, "body": (
             "Recorded your choice: B (2026-01-03T00:00:10Z).\n\n<!-- factory-answer:v1:42:60:reaction:102:B -->")}
         updated = card | {"body": card["body"].replace("A (", "B (")}
-        self.assertTrue(self.run_assignment(issue, entries + [corrected], cards=[updated], **args))
+        self.assertTrue(self.run_assignment(
+            issue, [corrected] + entries, cards=[updated],
+            expected_instructions="Recorded your choice: B — Two\n"
+                                  "Decision receipt: https://github.com/kivarsha/changelog/issues/7#issuecomment-103",
+            **args,
+        ))
         self.assertFalse(self.run_assignment(issue, entries + [corrected], cards=[card],
                                              **(args | {"reactions": args["reactions"][:1]})))
         delayed = entries[-1] | {"id": 105}

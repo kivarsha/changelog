@@ -65,9 +65,10 @@ Assignment uses isolated `factory-assign` credentials. See queue rules below.
 
 Strict ruleset requires `ci-core` and `ci-ios`. Completed Copilot session
 required for draft readiness. `Blocked:` stops managed PRs from advancing.
-Unless halted, merger closes blocked Copilot drafts. Workflow token parks
-and comments on the single linked open issue in this repository. No extra
-factory App permissions.
+Unless halted, merger checks the full diff before closing a blocked Copilot
+draft. Empty or toolchain-pin-only drafts close. Real changes stay open as a
+draft with a PR comment. Workflow token parks and comments on the single
+linked open issue in this repository. Unverified diffs stay open.
 
 Changelog Factory (`changelog-factory`, `changelog-factory[bot]`) uses
 short-lived installation tokens from `factory-write` for readiness,
@@ -162,6 +163,7 @@ A sole `/reject` answers the question for status and parking but never authorize
 `needs:decision` and `decision:made` show status, not authorization. The
 isolated assignment job rechecks the issue, edit state, source plan and live
 owner answer before assigning. Neither a label nor unparking grants approval.
+A verified decision receipt adds the chosen option and receipt link to kickoff.
 A hold, question, or ambiguous answer blocks assignment.
 High risk and checked sensitive areas still require a decision pending #38.
 GitHub has no atomic check-and-assign operation: a later hold cannot cancel
