@@ -13,7 +13,7 @@ permissions: {}
 jobs:
   ci-ios:
     name: ci-ios
-    if: ${{ always() }}
+    if: ${{ !cancelled() }}
     runs-on: ${{ vars.IOS_RUNNER || 'xcode-27' }}
     timeout-minutes: 30
     permissions:

@@ -39,7 +39,6 @@ _CONTROL = (
     "tests/test_metrics.py",
     "tests/test_planner.py",
     "tests/test_privacy.py",
-    "tests/test_register_merge_app.py",
     "tests/test_repo_settings.py",
     "tests/test_retro.py",
     "tests/test_watchdog.py",

@@ -1,5 +1,7 @@
 name: Factory decision follow-up
 on:
+  issue_comment: # zizmor: ignore[dangerous-triggers] owner-only; main checkout
+    types: [created, edited, deleted]
   schedule:
     - cron: '41 * * * *'
   workflow_dispatch:
@@ -12,7 +14,10 @@ concurrency:
 
 jobs:
   remind:
-    if: github.ref == 'refs/heads/main'
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name != 'issue_comment' ||
+       (github.event.comment.user.login == 'kivarsha' && !github.event.issue.pull_request))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -23,7 +28,7 @@ jobs:
         with:
           ref: main
           persist-credentials: false
-      - name: Remind once after 48 hours
+      - name: Sync decision labels and remind once after 48 hours
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

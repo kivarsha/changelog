@@ -33,6 +33,31 @@ Accepted ADRs binding. Change conflicts with one → stop, file issue labeled
 flag discrepancy, correct docs. Record consequential decisions in existing
 minimal ADR format.
 
+## Factory controls
+
+Only the owner may set or clear `factory:halt`, with one exception: the trusted
+guard may set it on a verified privacy hit. Ping @kivarsha privately on that
+path. Report only `privacy check failed`; never quote the match. Leave existing
+halts for owner review.
+
+To defer an open issue, the factory bot adds `factory:parked` to that issue
+(create the repository label if missing).
+After labeling, post one unedited bot comment in this format:
+
+```text
+Parked: The implementation depends on the storage decision.
+Resume when: issue #123 is completed.
+<!-- factory-parked:v1:456 -->
+```
+
+Replace `456` with the ID of this issue's `factory:parked` **label event**.
+Give the real reason and one condition. Use `issue #N is completed` for a
+same-repository dependency or `the owner answers plan comment N` for this
+issue's decision. `N` in the latter is the plan comment ID, not the issue number.
+The daily watchdog verifies the condition. A valid owner answer can clear a
+matching park immediately. Missing or ambiguous evidence leaves the issue
+parked. Unparking grants no assignment authority.
+
 ## Routing
 
 Show, don't tell. Lead with evidence or the question. No recap.

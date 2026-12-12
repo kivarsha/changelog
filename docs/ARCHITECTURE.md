@@ -52,13 +52,14 @@ consequential options, not routine PRs. One-way doors need cross-family
 council when verified tooling supports it.
 
 Walking skeleton aims: plan, implement, test, merge, produce unsigned
-simulator build. Native auto-merge uses workflow token + strict CI ruleset.
+simulator build. Native auto-merge uses the factory App and the strict CI
+ruleset. The watchdog uses the same App to update one armed, behind PR per run.
 Live synthetic routine idea and synthetic decision idea each got planner
 comment; latter also got brief. Inference token excluded from gh-aw agent
 container. Assignment stays disabled while its token is a canary → full
 idea-to-merged-build loop and phone-push delivery not yet verified.
 Simulator artifact is not signed device build or TestFlight release.
-Merges made with workflow token may not trigger push workflow, so six-hour
+Merges made with the fallback workflow token may not trigger push workflows, so the six-hour
 sweep builds latest unbuilt `main` revision. Intermediate merges can batch
 into that artifact.
 
@@ -83,6 +84,8 @@ mention owner; routine work silent. Escalation paths partially implemented.
 Synthetic brief posted; phone-push delivery awaits owner confirmation.
 Reminder exists in candidate workflow; owner-reply processing, weekly digest,
 other escalation triggers not yet verified.
+`decision:made` records an answer. Assignment re-reads the issue, comments
+and edit state before assigning; neither that label nor unparking grants approval.
 Conflicting valid owner replies block assignment; remove superseded reply
 before retry. Single reminder also explains conflict resolution; no second
 notification if conflict appears later. If plan verification fails, workflow
