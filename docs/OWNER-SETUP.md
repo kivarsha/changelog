@@ -59,8 +59,8 @@ credentials or denylist contents in repository content, logs or chat.
    Actions budget and verify whether it stops usage at the limit. Monitor
    Copilot and other AI usage separately.
 
-The planner, credential isolation and automatic assignment are not yet
-verified. Do not use real tokens before the staged checks above.
+Issue #7 records successful assignment. Keep the isolation steps above for
+rotation and recovery; do not request the assignment token again.
 Fine-grained token requirements are documented for
 [assignment](https://github.github.com/gh-aw/reference/copilot-cloud-agent/#authentication)
 and [inference](https://github.github.com/gh-aw/reference/auth/#copilot_github_token).
@@ -71,6 +71,9 @@ The private App `changelog-factory-550690` is installed on `changelog` only.
 Keep `FACTORY_APP_ID` (`6178861`), `FACTORY_APP_CLIENT_ID` and the environment
 secret `FACTORY_APP_PRIVATE_KEY` in `factory-write`. Do not grant the App
 ruleset bypass or use a personal access token for these writes.
+The merger and watchdog updater both request Contents, Pull requests and
+Workflows write. Only the merger also requests Checks and Commit statuses
+read. Neither can publish the factory checks.
 
 To rotate the key, generate a new private key in the App settings. Replace
 `FACTORY_APP_PRIVATE_KEY` under **Settings > Environments > factory-write**.
@@ -97,11 +100,38 @@ verify either trigger.
 1. Keep interaction limits at collaborators only and renew before expiration.
    Verify secret scanning, push protection, Dependabot alerts, CodeQL and
    private vulnerability reporting.
-2. Set the private-term denylist only in a reviewed trusted privacy job or
-   service. Never show, print, commit or send its value. The guard is not
-   implemented yet.
-3. After the walking loop works and the checks are implemented, review and
-   apply the `rules` phase with the verified factory App ID. Verify strict
-   mode, every check issuer and the no-bypass rule.
+2. Follow the [browser setup for the private check issuer](../scripts/repo-settings/check-setup.txt).
+   The main-only setup workflow maintains one marked comment on issue #7.
+   It checks every six hours in case an automated merge did not trigger a push run.
+   Control-plane review uses the planner's existing `COPILOT_GITHUB_TOKEN`
+   inference secret in the main-only `factory` environment.
+   The issuer is a separate App with Checks write and implicit Metadata read only.
+   Store its numeric ID in the `factory` environment variable `FACTORY_APP_ID`
+   and its key in the `factory` secret `FACTORY_CHECK_APP_PRIVATE_KEY`.
+   Leave the existing `factory-write` App and its credentials unchanged.
+   `bash scripts/repo-settings/verify.sh environments` checks the effective
+   branch and tag settings for all three environments without reading secrets.
+3. Keep `FACTORY_PRIVACY_DENYLIST` in `factory` environment secrets. Never
+   show, print, commit or send its value.
+4. Pause the merge workflow, let any running reconciliations finish, and
+   cancel native auto-merge requests on open PRs before changing the rules.
+   Instead of editing the ruleset in the browser, the owner can review
+   `scripts/repo-settings/apply.sh` and run its `rules` phase with the
+   independently verified numeric `FACTORY_APP_ID` from `factory`, not
+   the merger's ID from `factory-write`. It keeps unrelated
+   required contexts and their issuers. Run
+   `bash scripts/repo-settings/verify.sh rules` with the same App ID after
+   either setup path. Confirm GitHub blocks stale or wrong-source results
+   before re-enabling the workflow. The settings scripts do not prove this behavior.
+5. Once `main` requires any of `factory/invariants`, `factory/privacy`,
+   `factory/plan-scope` or `factory/review`, the workflow expects all four
+   from the same dedicated App. Test with two synthetic PRs that share a
+   head: only the PR named in all four successful check runs should merge.
+   Keep strict CI checks and the no-bypass rule in place. Leave merge queues
+   off. GitHub's required checks apply to the commit. The controller must
+   also verify that the results belong to the PR it is about to merge.
+   A manual merge or another merger does not verify this PR binding.
+   If reconciliation or cancellation fails, inspect open PRs for pending
+   auto-merge requests before resuming.
 
 Signing credentials, App Store Connect and TestFlight setup follow hardening.
