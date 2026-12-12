@@ -49,7 +49,9 @@ credentials or denylist contents in repository content, logs or chat.
    Replace `GH_AW_AGENT_TOKEN` in `factory-assign`. Record expirations privately
    and renew both tokens before they expire.
    Then set `FACTORY_ASSIGN_ENABLED` to `true` and add a comment to the
-   synthetic idea as the owner to trigger assignment.
+   synthetic idea as the owner to trigger assignment. The queue defaults to
+   three slots, with the last reserved for an unblocker. To change the cap,
+   set `FACTORY_MAX_IN_FLIGHT` to a positive integer.
 9. Verify **Enable automations** is available for Agent Merge and test that
    it can repair failed CI on a same-repository PR. Agent Merge does not
    merge PRs. Verify commit authors and trailers on a synthetic test before

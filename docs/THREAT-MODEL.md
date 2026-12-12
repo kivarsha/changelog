@@ -56,12 +56,12 @@ yet enforced.
 GitHub's default public-repository policy blocks `pull_request_target` runs
 at startup. Auto-merge and Dependabot workflows use trusted `workflow_run`
 after CI, `issue_comment` where needed, and scheduled reconciliation. They
-execute from `main`, inspect live PR state through API, verify run head
-against current PR head, disable auto-merge on a failed CI run for that
-head or an ineligible PR, and never check out PR code or consume run
-artifacts. If `workflow_run.pull_requests` empty, controller searches by head
-SHA and rechecks each live PR. Schedule catches missed events and label
-changes; backstop, not immediate emergency stop.
+execute from `main` and never check out PR code or consume run artifacts.
+Auto-merge sweeps all open PRs targeting `main` on every trigger and verifies
+each live head through the API. A non-success completion disables auto-merge
+only for its matching live head; ineligible PRs can also be disarmed.
+Schedule catches missed events and label changes; it is not an immediate
+emergency stop.
 Iteration 2 plan-scope and privacy checks must use `workflow_run`,
 `issue_comment` or `schedule`, never `pull_request_target`. Run artifacts and
 API responses are untrusted data.
@@ -168,10 +168,9 @@ automation credential has larger blast radius and must be revocable.
   Verify `push` and `pull_request` triggers at their resulting SHAs.
   Privileged auto-merge and Dependabot handling run from `main`
   on CI `workflow_run` completion, relevant `issue_comment` events and a
-  schedule; no PR code or workflow-run artifacts are consumed. Fork-associated
-  PRs are resolved from the run head SHA when the event omits its PR list, then
-  revalidated through the live API. Keep iteration-2 plan-scope and privacy
-  checks on `workflow_run`, `issue_comment` or `schedule`; never restore
+  schedule; no PR code or workflow-run artifacts are consumed. Auto-merge
+  revalidates open PRs through the live API on every sweep. Keep iteration-2
+  plan-scope and privacy checks on `workflow_run`, `issue_comment` or `schedule`; never restore
   `pull_request_target`. An automation that cannot prove these invariants
   stays disabled.
 - Release work must not sign or publish until credentials, environment
