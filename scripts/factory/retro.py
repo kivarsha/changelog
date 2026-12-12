@@ -8,6 +8,7 @@ from statistics import median
 from urllib.parse import urlencode
 
 from scripts.factory import queue_metrics
+from scripts.factory.guardrail_report import stalled_changes
 from scripts.factory.metrics import KEYS, collect
 from scripts.factory.watchdog import BOT_ID, api, run, timestamp, write_json
 
@@ -60,6 +61,19 @@ def ledger(comments, day):
                         for v in row.values())):
                 raise ValueError("invalid metrics record")
     return marker, comment, records
+
+
+def record_metrics(repo, number, comments, days, *, missing_only=False):
+    marker, comment, records = ledger(comments, days[0])
+    for day in days:
+        key = str(day)
+        if missing_only and key in records:
+            continue
+        previous = records.get(key, {})
+        records[key] = {k: v if v is not None else previous.get(k) for k, v in collect(repo, day).items()}
+    save_comment(repo, number, comment,
+                 marker + "\n" + json.dumps(records, sort_keys=True, allow_nan=False) + "\n-->")
+    return records
 
 
 def recommendations(records):
@@ -119,13 +133,20 @@ def guardrail_reviews(repo, sunday):
     return None
 
 
-def digest(repo, links, expiry, today, guardrails=None):
+def weekly_stalls(repo, start, end):
+    query = urlencode({"since": start.isoformat(), "per_page": 100})
+    return stalled_changes(api(f"repos/{repo}/issues/comments?{query}", paginate=True), start, end)
+
+
+def digest(repo, links, expiry, today, guardrails=None, stalled=()):
     base = f"https://github.com/{repo}"
     query = "q=is%3Aopen+label%3Aneeds%3Adecision"
     lines = [f"Open decisions awaiting your reply: [issues]({base}/issues?{query}) and "
              f"[pull requests]({base}/pulls?{query})."]
     if guardrails:
         lines.append(guardrails)
+    if stalled:
+        lines.append("Stopped after two red CI rounds: " + ", ".join(f"#{n}" for n in sorted(stalled)) + ".")
     if links:
         lines.append("Review the proposed fixes and submit the ideas you want planned: " +
                      ", ".join(f"#{n}" for n in sorted(links)) + ".")
@@ -155,34 +176,41 @@ def expiry_date(value):
 
 
 def main():
-    repo = os.environ["GH_REPO"]
-    number = int(os.environ["FACTORY_CONTROLS_ISSUE"])
     now = datetime.now(timezone.utc)
     today = now.date()
-    day = today - DAY
+    until = now.replace(hour=0, minute=0, second=0, microsecond=0) - today.weekday() * DAY
+    deadline = until + timedelta(hours=3, minutes=37)
+    ci = os.environ.get("GITHUB_EVENT_NAME") == "workflow_run"
+    completed = timestamp(os.environ["CI_COMPLETED_AT"]) if ci else now
+    due = os.environ.get("WEEKLY_RETRO") == "true" and deadline <= completed <= now
+    if ci and not due:
+        return
+    repo = os.environ["GH_REPO"]
+    number = int(os.environ["FACTORY_CONTROLS_ISSUE"])
     controls = api(f"repos/{repo}/issues/{number}")
     if "pull_request" in controls or controls["state"] != "open":
         raise ValueError("configure an open controls issue")
     if any(label["name"] == "factory:halt" for label in controls["labels"]):
         return
     comments = api(f"repos/{repo}/issues/{number}/comments?per_page=100", paginate=True)
-    marker, comment, records = ledger(comments, day)
-    sample = collect(repo, day)
-    previous = records.get(str(day), {})
-    records[str(day)] = {k: v if v is not None else previous.get(k) for k, v in sample.items()}
-    save_comment(repo, number, comment, marker + "\n" + json.dumps(records, sort_keys=True, allow_nan=False) + "\n-->")
-    if os.environ.get("WEEKLY_RETRO") == "true":
-        expiry = expiry_date(os.environ["ASSIGNMENT_EXPIRY"])
-        sunday = today - (today.weekday() + 1) * DAY
-        until = now.replace(hour=0, minute=0, second=0, microsecond=0) - today.weekday() * DAY
-        queue = queue_metrics.collect(repo, until - 7 * DAY, until)
-        if week(day) != week(sunday):
-            _, _, records = ledger(comments, sunday)
-        links = publish_proposals(repo, records, sunday, now)
-        marker = f"<!-- factory-digest:v1 {week(sunday)} -->"
-        save_comment(repo, number, marked_comment(comments, marker),
-                     marker + "\n" + digest(repo, links, expiry, today, guardrail_reviews(repo, sunday)) +
-                     "\n<!-- factory-queue:v1 " + json.dumps(queue, sort_keys=True, allow_nan=False) + " -->")
+    sunday = until.date() - DAY
+    marker = f"<!-- factory-digest:v1 {week(sunday)} -->"
+    due = due and not marked_comment(comments, marker)
+    if not ci and (not due or today - DAY != sunday):
+        record_metrics(repo, number, comments, [today - DAY])
+    if not due:
+        return
+
+    start = until - 7 * DAY
+    expiry = expiry_date(os.environ["ASSIGNMENT_EXPIRY"])
+    records = record_metrics(repo, number, comments, [sunday - i * DAY for i in range(7)],
+                             missing_only=True)
+    queue = queue_metrics.collect(repo, start, until)
+    guardrails = guardrail_reviews(repo, sunday)
+    stalled = weekly_stalls(repo, start, until)
+    links = publish_proposals(repo, records, sunday, now)
+    save_comment(repo, number, None, marker + "\n" + digest(repo, links, expiry, today, guardrails, stalled) +
+                 "\n<!-- factory-queue:v1 " + json.dumps(queue, sort_keys=True, allow_nan=False) + " -->")
 
 
 if __name__ == "__main__":

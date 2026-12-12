@@ -1,10 +1,11 @@
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 import json
 import unittest
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
-from scripts.factory import retro
+from scripts.factory import guardrail_report, retro
+from tests.test_assignment_isolation import WORKFLOWS, load_workflow
 
 
 NOW = datetime(2027, 1, 4, 3, 37, tzinfo=timezone.utc)
@@ -19,6 +20,25 @@ def issue(number, state="open", created="2027-01-03T00:00:00Z"):
 
 
 class RetroTests(unittest.TestCase):
+    def test_workflow_shares_concurrency_and_uses_trusted_checkout(self):
+        workflow = load_workflow(WORKFLOWS / "factory-retro.yml")
+        events = workflow.get("on", workflow.get("true"))
+        self.assertEqual(events["workflow_run"], {
+            "workflows": ["CI"], "types": ["completed"], "branches": ["main"],
+        })
+        self.assertIn({"cron": "37 3 * * 1"}, events["schedule"])
+        job = workflow["jobs"]["metrics"]
+        self.assertEqual(job["concurrency"], {
+            "group": "factory-metrics-and-retro", "cancel-in-progress": False,
+        })
+        for check in ("github.ref == 'refs/heads/main'",
+                      "github.event.workflow_run.event == 'push'",
+                      "github.event.workflow_run.head_branch == 'main'",
+                      "github.event.workflow_run.head_repository.full_name == github.repository"):
+            self.assertIn(check, job["if"])
+        self.assertEqual(job["steps"][0]["with"], {"ref": "main", "persist-credentials": False})
+        self.assertEqual(len(job["steps"]), 2)
+
     def test_quota_includes_closed_and_unlabeled_recent_proposals(self):
         closed = issue(1, "closed")
         closed.update(labels=[], body=retro.PROPOSAL + "earlier -->")
@@ -50,12 +70,13 @@ class RetroTests(unittest.TestCase):
         days[str(SUNDAY)] = ROW
         self.assertEqual(list(retro.recommendations(days)), [])
 
-    def test_monday_retry_reuses_ledger_proposals_and_digest(self):
+    def test_missed_cron_ci_catchup_and_late_cron_publish_once(self):
         comments, issues = [], []
         number = 42
         repo = "sample/repo"
         marker, _, _ = retro.ledger([], SUNDAY)
-        body = marker + "\n" + json.dumps(DAYS) + "\n-->"
+        body = marker + "\n" + json.dumps({key: value for key, value in DAYS.items()
+                                           if key != str(SUNDAY)}) + "\n-->"
         comments.append({"id": 1, "body": body, "user": {"id": retro.BOT_ID}})
         comments.append({"id": 2, "body": marker + "\ninvalid", "user": {"id": 7}})
 
@@ -71,7 +92,7 @@ class RetroTests(unittest.TestCase):
 
         def write(path, method, data):
             if path.endswith("/issues"):
-                item = issue(len(issues) + 10, created=NOW.isoformat())
+                item = issue(len(issues) + 10, created=(NOW + retro.DAY).isoformat())
                 item.update(title=data["title"], body=data["body"])
                 issues.append(item)
                 return json.dumps(item)
@@ -81,31 +102,79 @@ class RetroTests(unittest.TestCase):
                 comments.append({"id": 3, "user": {"id": retro.BOT_ID}, "body": data["body"]})
 
         with patch.dict("os.environ", GH_REPO=repo, FACTORY_CONTROLS_ISSUE=str(number),
-                        ASSIGNMENT_EXPIRY="2027-01-11", WEEKLY_RETRO="true"), \
+                        ASSIGNMENT_EXPIRY="2027-01-11", WEEKLY_RETRO="true",
+                        GITHUB_EVENT_NAME="workflow_run",
+                        CI_COMPLETED_AT=(NOW - timedelta(seconds=1)).isoformat()), \
                 patch.object(retro, "datetime", wraps=datetime) as clock, \
-                patch.object(retro, "collect", side_effect=[ROW, dict.fromkeys(ROW)]), \
+                patch.object(retro, "collect", return_value=ROW) as collect, \
                 patch.object(retro.queue_metrics, "collect", return_value={"rechecks_per_merge": None}) as queue, \
                 patch.object(retro, "guardrail_reviews", return_value=None), patch.object(retro, "api", side_effect=api), \
+                patch.object(retro, "weekly_stalls", return_value={23}), \
                 patch.object(retro, "write_json", side_effect=write) as writes:
-            clock.now.return_value = NOW
-            retro.main()
-            writes.reset_mock()
+            clock.now.return_value = NOW + retro.DAY
             retro.main()
             writes.assert_not_called()
-            queue.assert_called_with(repo, datetime(2026, 12, 28, tzinfo=timezone.utc),
-                                     datetime(2027, 1, 4, tzinfo=timezone.utc))
-        self.assertEqual(len(comments), 3)
+            collect.assert_not_called()
+            with patch.dict("os.environ", CI_COMPLETED_AT=(NOW + retro.DAY).isoformat()):
+                retro.main()
+            writes.reset_mock()
+            clock.now.return_value += timedelta(minutes=1)
+            with patch.dict("os.environ", CI_COMPLETED_AT=clock.now.return_value.isoformat()):
+                retro.main()
+                writes.assert_not_called()
+            collect.assert_called_once_with(repo, SUNDAY)
+            with patch.dict("os.environ", GITHUB_EVENT_NAME="schedule"):
+                retro.main()
+            queue.assert_called_once_with(repo, datetime(2026, 12, 28, tzinfo=timezone.utc),
+                                          datetime(2027, 1, 4, tzinfo=timezone.utc))
+        digests = [c["body"] for c in comments if c["body"].startswith("<!-- factory-digest:")]
+        self.assertEqual(len(digests), 1)
         self.assertEqual(len(issues), 3)
-        self.assertIn("2026-W53", comments[-1]["body"])
-        self.assertIn("2027-01-11", comments[-1]["body"])
-        self.assertIn('<!-- factory-queue:v1 {"rechecks_per_merge": null} -->', comments[-1]["body"])
-        self.assertIn("is%3Aopen+label%3Aneeds%3Adecision", comments[-1]["body"])
-        self.assertIn("/pulls?q=is%3Aopen+label%3Aneeds%3Adecision", comments[-1]["body"])
-        self.assertIn("- [ ] Check agent docs for `caveman` full style.", comments[-1]["body"])
-        self.assertIn("docs and README with merged code and workflows", comments[-1]["body"])
-        self.assertIn("Built / In progress / Next list against merged work and open issues", comments[-1]["body"])
-        self.assertIn("batch any updates in one PR. Use `humanizer`.", comments[-1]["body"])
-        self.assertNotIn("red_rounds", comments[-1]["body"])
+        digest = digests[0]
+        self.assertIn("2026-W53", digest)
+        self.assertIn("2027-01-11", digest)
+        self.assertIn('<!-- factory-queue:v1 {"rechecks_per_merge": null} -->', digest)
+        self.assertIn("/pulls?q=is%3Aopen+label%3Aneeds%3Adecision", digest)
+        self.assertIn("Stopped after two red CI rounds: #23.", digest)
+        self.assertIn("- [ ] Check agent docs for `caveman` full style.", digest)
+        self.assertIn("Built / In progress / Next list against merged work and open issues", digest)
+        self.assertIn("batch any updates in one PR. Use `humanizer`.", digest)
+        self.assertNotIn("@", digest)
+
+    def test_weekly_stall_uses_only_verified_notices_in_window(self):
+        start = NOW.replace(hour=0, minute=0) - 7 * retro.DAY
+        end = start + 7 * retro.DAY
+        repo = "sample/repo"
+        head = "a" * 40
+        repository = {"full_name": repo}
+        pull = {"number": 23, "state": "open", "user": {"id": 198982749},
+                "head": {"sha": head, "repo": repository}, "base": {"ref": "main", "repo": repository}}
+        run = {"event": "pull_request", "path": ".github/workflows/ci.yml", "conclusion": "failure",
+               "head_repository": repository, "head_sha": head}
+        comments, labels = [], []
+
+        def request(method, path, payload=None):
+            if method == "GET":
+                return [pull] if path.startswith("commits/") else comments.copy()
+            if path.endswith("/labels"):
+                labels.extend(payload["labels"])
+            else:
+                comments.append(payload | {"user": {"id": retro.BOT_ID}, "created_at": start.isoformat(),
+                                           "updated_at": start.isoformat(),
+                                           "issue_url": f"https://api.github.com/repos/{repo}/issues/23"})
+
+        for attempt in (1, 2, 2):
+            guardrail_report.record_red(request, {"workflow_run": run | {"run_attempt": attempt}}, repo, ())
+        self.assertEqual(labels, ["needs:decision"])
+        self.assertEqual(len(comments), 3)
+        item = comments[-1]
+        with patch.object(retro, "api", return_value=[
+                item | {"user": {"id": 1}},
+                item | {"updated_at": end.isoformat()},
+                item | {"created_at": end.isoformat(), "updated_at": end.isoformat()},
+                item | {"issue_url": item["issue_url"].replace("/23", "/24")},
+                *comments, item]):
+            self.assertEqual(retro.weekly_stalls(repo, start, end), {23})
 
     def test_invalid_expiry_never_echoed(self):
         with self.assertRaises(ValueError) as err:

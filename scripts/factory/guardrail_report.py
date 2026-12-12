@@ -105,6 +105,18 @@ def record_red(request, event, repo, allowed):
         request("POST", path, {"body": stalled})
 
 
+def stalled_changes(comments, start, end):
+    # Read unedited, typed notices. Never quote arbitrary comment bodies in the digest.
+    stalled = set()
+    for c in comments:
+        if not _owned(c) or not start <= _time(c["created_at"]) < end:
+            continue
+        match = re.fullmatch(re.escape(STALL) + r"\n@kivarsha #([1-9]\d*) stopped after two red CI rounds\. Please review the failed checks.", c["body"])
+        if match and c["issue_url"].endswith("/issues/" + match[1]):
+            stalled.add(int(match[1]))
+    return stalled
+
+
 def report(request, now):
     end = now.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=now.weekday())
     start = end - timedelta(days=7)
@@ -133,14 +145,7 @@ def report(request, now):
             request("POST", f"issues/{n}/comments", {"body": body})
         if _time(pr["merged_at"]) < end:
             digest.append((n, summary))
-    # Read unedited, typed notices. Never quote arbitrary comment bodies in the digest.
-    stalled = set()
-    for c in pages(request, f"issues/comments?since={start:%Y-%m-%dT%H:%M:%SZ}"):
-        if not _owned(c) or not start <= _time(c["created_at"]) < end:
-            continue
-        match = re.fullmatch(re.escape(STALL) + r"\n@kivarsha #([1-9]\d*) stopped after two red CI rounds\. Please review the failed checks\.", c["body"])
-        if match and c["issue_url"].endswith("/issues/" + match[1]):
-            stalled.add(int(match[1]))
+    stalled = stalled_changes(pages(request, f"issues/comments?since={start:%Y-%m-%dT%H:%M:%SZ}"), start, end)
     if not digest and not stalled:
         return
     title = f"Guardrail changes for the week of {start.date()}"
@@ -150,11 +155,12 @@ def report(request, now):
     if not any(i["user"]["id"] == BOT and "pull_request" not in i and i["title"] == title and
                (i["body"] or "").startswith(marker + "\n") for i in recent):
         rows = "\n".join(f"- #{n}: {summary}" for n, summary in sorted(digest))
-        text = f"{marker}\n@kivarsha"
+        text = marker + "\n"
         if rows:
-            text += f" Last week's guardrail changes:\n{rows}"
+            text += f"Last week's guardrail changes:\n{rows}"
         if stalled:
-            text += "\n\nStopped after two red CI rounds: " + ", ".join(f"#{n}" for n in sorted(stalled)) + "."
+            text += ("\n\n" if rows else "") + "Stopped after two red CI rounds: " + ", ".join(
+                f"#{n}" for n in sorted(stalled)) + "."
         request("POST", "issues", {"title": title, "body": text})
 
 
