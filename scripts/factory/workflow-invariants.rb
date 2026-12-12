@@ -105,6 +105,7 @@ module FactoryWorkflowInvariants
           options = step["with"].is_a?(Hash) ? step["with"] : {}
           errors << "#{path}: workflow_run checkout must use main or a full commit SHA" unless
             options["ref"].is_a?(String) && options["ref"].match?(/\A(?:main|[0-9a-f]{40}(?:[0-9a-f]{24})?)\z/)
+          errors << "#{path}: workflow_run checkout must use the current repository" if options.key?("repository")
         end
       end
       if target_event?(workflow) || workflow_run_event?(workflow)

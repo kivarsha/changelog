@@ -15,6 +15,13 @@ once per rolling day when a reported stall persists for two hours. Dispatch
 the existing merger, assignment and decision-reminder controllers; they retain
 their own gates. Emit structured metric events for actions.
 
+CI completion also triggers the watchdog. It uses `main` and live repository
+state, not the CI run's code or artifacts. One watchdog runs at a time.
+Skip reconciliation if it succeeded less than 25 minutes ago, regardless of
+trigger. Non-scheduled runs warn and emit `schedule_missing_24h` if no watchdog
+cron run appeared in the past 24 hours. Without cron or CI activity, the
+watchdog cannot detect its own silence.
+
 Check `factory:parked` issues daily. Verify one unedited bot notice bound
 to the current parking event (format in `AGENTS.md`). Remove only the parked
 label when the dependency is completed or the specified decision is answered.
