@@ -22,9 +22,9 @@ jobs:
     timeout-minutes: 15
     permissions:
       actions: write
-      contents: read
+      contents: write
       issues: write
-      pull-requests: read
+      pull-requests: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:

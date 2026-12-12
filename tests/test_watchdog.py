@@ -85,12 +85,45 @@ class WatchdogTests(unittest.TestCase):
 
     def test_green_pr_dispatches_existing_merge_controller(self):
         repo = "kivarsha/changelog"
-        with patch.object(watchdog, "api", side_effect=[[pull()]]), \
+        with patch.object(watchdog, "api", side_effect=[[pull()], pull()]), \
              patch.object(watchdog, "check_state", return_value=("green", None)), \
              patch.object(watchdog, "run") as run, patch.object(watchdog, "metric") as metric:
             watchdog.process_pulls(repo, {"kivarsha"}, NOW)
             run.assert_called_once_with("workflow", "run", "factory-auto-merge.yml", "--repo", repo, "--ref", "main")
             metric.assert_called_once_with("merge_reconcile_requested")
+
+    def test_behind_update_uses_expected_head_even_if_github_rejects_it(self):
+        repo = "kivarsha/changelog"
+        live = pull(mergeable=True, mergeable_state="behind")
+        for error in (None, RuntimeError("head changed")):
+            with self.subTest(error=error), patch.object(watchdog, "api", side_effect=[[pull()], live]) as api, \
+                 patch.object(watchdog, "run", side_effect=error) as run, patch.object(watchdog, "metric") as metric:
+                if error:
+                    with self.assertRaises(RuntimeError):
+                        watchdog.process_pulls(repo, {"kivarsha"}, NOW)
+                else:
+                    self.assertEqual(watchdog.process_pulls(repo, {"kivarsha"}, NOW), {})
+                self.assertEqual(api.call_args.args, (f"repos/{repo}/pulls/7",))
+                run.assert_called_once_with("api", "--method", "PUT", f"repos/{repo}/pulls/7/update-branch",
+                                            "-f", f"expected_head_sha={SHA}")
+                metric.assert_called_once_with("branch_update_attempted", 7)
+
+    def test_update_skips_unverified_live_state(self):
+        repo = "kivarsha/changelog"
+        behind = pull(mergeable=True, mergeable_state="behind")
+        for changes in (
+            {"mergeable": None}, {"mergeable": False}, {"mergeable_state": "dirty"}, {"mergeable_state": "clean"},
+            {"labels": [{"name": "factory:halt"}]}, {"labels": [{"name": "factory:parked"}]},
+            {"user": {"id": 2, "login": "other"}}, {"state": "closed"}, {"base": {"ref": "other"}},
+            {"head": behind["head"] | {"sha": "b" * 40}},
+            {"head": behind["head"] | {"repo": {"full_name": "other/changelog"}}},
+        ):
+            with self.subTest(changes=changes), patch.object(watchdog, "api", side_effect=[[behind], behind | changes]), \
+                 patch.object(watchdog, "check_state", return_value=("unknown", None)), \
+                 patch.object(watchdog, "run") as run, patch.object(watchdog, "metric") as metric:
+                self.assertEqual(watchdog.process_pulls(repo, {"kivarsha"}, NOW), {})
+                run.assert_not_called()
+                metric.assert_not_called()
 
     def test_halt_prevents_all_actions(self):
         repo = "kivarsha/changelog"
@@ -113,7 +146,7 @@ class WatchdogTests(unittest.TestCase):
 
     def test_stale_pr_is_reported_without_a_copilot_request(self):
         repo = "kivarsha/changelog"
-        with patch.object(watchdog, "api", side_effect=[[pull()], pull()]), \
+        with patch.object(watchdog, "api", side_effect=[[pull()], pull(), pull()]), \
              patch.object(watchdog, "check_state", return_value=("red", ago(3))), \
              patch.object(watchdog, "write") as write, patch.object(watchdog, "metric") as metric:
             self.assertIn("pr:7", watchdog.process_pulls(repo, {"kivarsha"}, NOW))

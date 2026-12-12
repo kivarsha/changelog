@@ -136,13 +136,35 @@ def process_branches(repo):
     return found
 
 
+def eligible_pull(pull, repo, allowed):
+    return trusted_pull(pull, repo, allowed) and not any(
+        label["name"] in {"factory:halt", "factory:parked"} for label in pull["labels"]
+    )
+
+
+def update_behind(repo, pull):
+    if pull.get("mergeable") is not True or pull.get("mergeable_state") != "behind":
+        return False
+    sha = pull["head"]["sha"]
+    if not re.fullmatch(r"[0-9a-f]{40}", sha):
+        raise ValueError("invalid pull request head")
+    metric("branch_update_attempted", pull["number"])
+    run("api", "--method", "PUT", f"repos/{repo}/pulls/{pull['number']}/update-branch",
+        "-f", f"expected_head_sha={sha}")
+    return True
+
+
 def process_pulls(repo, allowed, now):
     found = {}
     pulls = api(f"repos/{repo}/pulls?state=open&base=main&per_page=100", paginate=True)
     dispatch_merge = False
-    for pull in pulls:
-        if (not trusted_pull(pull, repo, allowed) or
-                any(label["name"] == "factory:halt" for label in pull["labels"])):
+    for listed in pulls:
+        if not eligible_pull(listed, repo, allowed):
+            continue
+        pull = api(f"repos/{repo}/pulls/{listed['number']}")
+        if not eligible_pull(pull, repo, allowed) or pull["head"]["sha"] != listed["head"]["sha"]:
+            continue
+        if update_behind(repo, pull):
             continue
         number = pull["number"]
         checks, red_since = ("unknown", None) if pull["draft"] else check_state(number)
