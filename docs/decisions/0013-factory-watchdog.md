@@ -15,7 +15,15 @@ once per rolling day when a reported stall persists for two hours. Dispatch
 the existing merger, assignment and decision-reminder controllers; they retain
 their own gates. Emit structured metric events for actions.
 
-Only the separate `update_behind` job uses `factory-write`. Update at most
+CI completion also triggers the watchdog. It uses `main` and live repository
+state, not the CI run's code or artifacts. One watchdog runs at a time.
+Skip reconciliation if it succeeded less than 25 minutes ago, regardless of
+trigger. Non-scheduled runs warn and emit `schedule_missing_24h` if no watchdog
+cron run appeared in the past 24 hours. Without cron or CI activity, the
+watchdog cannot detect its own silence.
+
+Only the separate `update_behind` job uses `factory-write`. It runs on the
+regular schedule and dispatch, not CI completion. Update at most
 one armed, non-draft PR per sweep. Re-read the PR before writing: require an
 eligible author, an open same-repository head targeting `main`, unchanged
 SHA, no halt or park, and `mergeable: true` with `mergeable_state: behind`.

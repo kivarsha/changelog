@@ -99,12 +99,21 @@ module FactoryWorkflowInvariants
     events = workflow.fetch("on", workflow[true])
     triggers = events.is_a?(Hash) ? events.keys : Array(events)
     allowed = %w[schedule workflow_dispatch]
-    allowed << "workflow_run" if name == "enable" && events.is_a?(Hash) &&
-      events["workflow_run"] == { "workflows" => ["CI"], "types" => ["completed"] }
+    ci_completion = events.is_a?(Hash) && events["workflow_run"] == { "workflows" => ["CI"], "types" => ["completed"] }
+    allowed << "workflow_run" if ci_completion && %w[enable update_behind].include?(name)
     errors << "#{path}: untrusted factory-write trigger" unless !triggers.empty? && (triggers - allowed).empty?
     main_guard = "github.ref == 'refs/heads/main'"
     guards = [main_guard]
-    guards << "#{main_guard} && !inputs.probe_pr && github.event.schedule != '17 4 * * *'" if name == "update_behind"
+    checkout_ref = "${{ github.sha }}"
+    if name == "update_behind"
+      update_guard = "#{main_guard} && !inputs.probe_pr && github.event.schedule != '17 4 * * *'"
+      if ci_completion
+        guards = ["#{update_guard} && github.event_name != 'workflow_run'"]
+        checkout_ref = "main"
+      else
+        guards << update_guard
+      end
+    end
     errors << "#{path}: factory-write requires main" unless guards.any? { |g| [g, "${{ #{g} }}"].include?(job["if"]) }
     token_steps, other_steps = steps.partition { |step| token_step?(step, name) }
     errors << "#{path}: expected exactly one vetted App token step" unless token_steps.size == 1
@@ -114,7 +123,7 @@ module FactoryWorkflowInvariants
 
       if step.key?("uses")
         checkout = name == "update_behind" && step["uses"].to_s.match?(/\Aactions\/checkout@[0-9a-f]{40}\z/) &&
-          step["with"] == { "ref" => "${{ github.sha }}", "persist-credentials" => false }
+          step["with"] == { "ref" => checkout_ref, "persist-credentials" => false }
         errors << "#{path}: untrusted factory-write action or checkout" unless checkout
       elsif UNTRUSTED_SOURCE.match?(step["run"].to_s)
         errors << "#{path}: fetching or executing PR code is forbidden"
@@ -274,8 +283,8 @@ module FactoryWorkflowInvariants
           check_keys(options, %w[ref repository])
           trusted_ref = ["main", "${{ github.workflow_sha }}"].include?(options["ref"]) ||
             (workflow_run_only?(events) && options["ref"] == "${{ github.sha }}")
-          errors << "#{path}: workflow_run checkout must use protected policy" unless
-            trusted_ref && !options.key?("repository")
+          errors << "#{path}: workflow_run checkout must use protected policy" unless trusted_ref
+          errors << "#{path}: workflow_run checkout must use the current repository" if options.key?("repository")
         end
       end
       if target_event?(workflow) || workflow_run_event?(workflow)
