@@ -1,0 +1,21 @@
+name: Factory slot signal
+"on":
+  pull_request:
+    types: [closed, labeled]
+  issues:
+    types: [closed, labeled]
+
+permissions: {}
+
+jobs:
+  signal:
+    if: >-
+      vars.FACTORY_ASSIGN_ENABLED == 'true' &&
+      (github.event.action == 'closed' ||
+       github.event.label.name == 'factory:parked' ||
+       github.event.label.name == 'factory:halt' ||
+       github.event.label.name == 'factory:unblocker')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 1
+    steps:
+      - run: 'true'
