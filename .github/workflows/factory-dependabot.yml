@@ -24,7 +24,7 @@ jobs:
     permissions:
       contents: read
       issues: write
-      pull-requests: read
+      pull-requests: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -146,6 +146,9 @@ jobs:
                 add_label "$PR_NUMBER" factory:dependabot-ready
                 ;;
               major)
+                if jq -e '[.labels[].name] | index("needs:decision") != null' "$pull_file" >/dev/null; then
+                  continue
+                fi
                 ensure_label factory:major-pending c26b00
                 if jq -e '[.labels[].name] | index("factory:dependabot-ready") != null' "$pull_file" >/dev/null; then
                   gh issue edit "$PR_NUMBER" --repo "$GH_REPO" --remove-label factory:dependabot-ready
