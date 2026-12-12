@@ -27,7 +27,7 @@ class AssignmentWorkflowTests(unittest.TestCase):
 
     def run_assignment(self, issue, comments, edited_at=None, missing_assignment=False,
                        sweep_failure=False, sweep_read_failure=False, expected_model="gpt-6.2-sol",
-                       missing_model=False, reactions=None):
+                       missing_model=False, reactions=None, invalid_reactions=False):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "issue.json").write_text(json.dumps(issue))
@@ -63,7 +63,7 @@ class AssignmentWorkflowTests(unittest.TestCase):
                     {"id": 198982749, "login": "copilot-swe-agent[bot]"}]}),
             }
             result = subprocess.run(["bash", "-c", self.script], env=env, capture_output=True, text=True)
-            if missing_assignment or sweep_failure or sweep_read_failure or missing_model:
+            if missing_assignment or sweep_failure or sweep_read_failure or missing_model or invalid_reactions:
                 self.assertNotEqual(result.returncode, 0)
             else:
                 self.assertEqual(result.returncode, 0, result.stderr)
@@ -162,6 +162,9 @@ class AssignmentWorkflowTests(unittest.TestCase):
         invalid_command = command | {"body": "/decide C", "created_at": "2026-01-05T00:00:00Z",
                                      "updated_at": "2026-01-05T00:00:00Z"}
         self.assertFalse(self.run_assignment(issue, comments + [ack, command, invalid_command], reactions=[reaction]))
+        self.assertFalse(self.run_assignment(issue, comments + [ack], reactions=[
+            reaction, reaction | {"id": 102, "created_at": None}
+        ], invalid_reactions=True))
 
 
 if __name__ == "__main__":

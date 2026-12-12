@@ -104,6 +104,16 @@ jobs:
                 failed=1
                 continue
               fi
+              if ! jq -e 'type == "array" and all(.[];
+                type == "array" and all(.[];
+                  (.id | type == "number" and . > 0 and floor == .) and
+                  (.created_at | type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")) and
+                  (.content | type == "string") and
+                  (.user | type == "object" and (.login | type == "string"))))' "$reactions_file" >/dev/null; then
+                echo "::error::Invalid decision reactions for issue #$number."
+                failed=1
+                continue
+              fi
             fi
             # GraphQL variables are bound with -f/-F, not by the shell.
             # shellcheck disable=SC2016
