@@ -24,7 +24,7 @@ jobs:
     permissions:
       contents: read
       issues: write
-      pull-requests: read
+      pull-requests: write
     outputs:
       major_prs: ${{ steps.triage.outputs.major_prs }}
       model: ${{ steps.models.outputs.model }}
@@ -156,6 +156,9 @@ jobs:
                 add_label "$PR_NUMBER" factory:dependabot-ready
                 ;;
               major)
+                if jq -e '[.labels[].name] | index("needs:decision") != null' "$pull_file" >/dev/null; then
+                  continue
+                fi
                 ensure_label factory:major-pending c26b00
                 if jq -e '[.labels[].name] | index("factory:dependabot-ready") != null' "$pull_file" >/dev/null; then
                   gh issue edit "$PR_NUMBER" --repo "$GH_REPO" --remove-label factory:dependabot-ready
@@ -204,6 +207,8 @@ jobs:
     needs: triage
     if: >-
       needs.triage.result == 'success' &&
+      needs.triage.outputs.major_prs != '' &&
+      needs.triage.outputs.major_prs != '[]' &&
       vars.FACTORY_ASSIGN_ENABLED == 'true' &&
       github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
@@ -229,7 +234,7 @@ jobs:
           jq -e '
             .state == "open" and .user.id == 49699333 and
             ([.labels[].name] | index("factory:major-pending") != null) and
-            ([.labels[].name] | index("factory:halt") == null)
+            ([.labels[].name] | index("factory:halt") == null and index("needs:decision") == null)
           ' "$pull_file" >/dev/null
           if jq -e '[.assignees[].login] | index("copilot-swe-agent[bot]") != null' "$pull_file" >/dev/null; then
             echo "Copilot is already assigned."
