@@ -174,6 +174,8 @@ class AutoMergeWorkflowTests(unittest.TestCase):
             {"name": "ci-core", "state": "SUCCESS"}, {"name": "ci-ios", "state": "FAILURE"},
         ])
         self.assertEqual((status, calls), (0, []))
+        status, calls = self.execute(pull, timeline=timeline, checks=[{"name": "ci-core", "state": "SUCCESS"}])
+        self.assertEqual((status, calls), (0, []))
         status, calls = self.execute(pull | {"assignees": []}, timeline=timeline)
         self.assertEqual((status, calls), (0, []))
         status, calls = self.execute(pull | {"labels": [{"name": "factory:halt"}]}, timeline=timeline)
