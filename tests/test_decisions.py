@@ -24,6 +24,18 @@ class DecisionTests(unittest.TestCase):
         self.assertTrue(concurrency["group"])
         self.assertIs(concurrency["cancel-in-progress"], False)
 
+    def test_decisions_poll_every_five_minutes(self):
+        workflow = Path(__file__).resolve().parents[1] / ".github/workflows/factory-decisions.yml"
+        result = subprocess.run(
+            ["ruby", "-ryaml", "-rjson", "-e",
+             'puts JSON.generate(YAML.safe_load(File.read(ARGV[0]))[true])', str(workflow)],
+            check=True, stdout=subprocess.PIPE, text=True,
+        )
+        triggers = json.loads(result.stdout)
+        self.assertIn({"cron": "*/5 * * * *"}, triggers["schedule"])
+        self.assertIn("created", triggers["issue_comment"]["types"])
+        self.assertIn("workflow_dispatch", triggers)
+
     def setUp(self):
         data = example()
         data.update(decision_needed=True, question="Which option?", options=["One", "Two"], recommendation="One")
