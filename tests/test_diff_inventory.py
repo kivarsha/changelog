@@ -56,6 +56,31 @@ class DiffInventoryTests(unittest.TestCase):
         self.assertTrue(inventory.classify([("M", "config/factory/settings.yml")])["control_plane"])
         self.assertTrue(inventory.classify([("M", "App/PrivacyInfo.xcprivacy")])["sensitive"])
 
+    def test_swift_shadow_runs_for_build_inputs_and_unknown_paths(self):
+        for path in (
+            "Example.swift", "docs/example.swift", "App/Assets/image.png",
+            "Packages/Core/Resources/example.json", "Package.swift",
+            "vendor/Package.resolved", "project.yml", ".github/workflows/xcodegen.yml",
+            "vendor/Release.xcconfig", ".swift-version", ".tool-versions",
+            ".github/codeql/config.yml", ".github/workflows/codeql-config.yml",
+            ".github/workflows/codeql-swift-shadow.yml", ".github/workflows/ci-ios.yml",
+            "scripts/build-swift.sh", "unknown.txt",
+        ):
+            with self.subTest(path=path):
+                self.assertTrue(inventory.swift_shadow_needed([("M", path)]))
+
+    def test_swift_shadow_skips_only_known_non_inputs(self):
+        changes = [
+            ("A", "scripts/factory/planner.py"),
+            ("M", "scripts/factory/workflow-invariants.rb"),
+            ("D", ".github/workflows/factory-assign.yml"),
+            ("M", "docs/ARCHITECTURE.md"),
+            ("M", "docs/decisions/0006-xcodegen.md"),
+        ]
+        self.assertFalse(inventory.swift_shadow_needed(changes))
+        self.assertTrue(inventory.swift_shadow_needed(changes + [("D", "Example.swift")]))
+        self.assertTrue(inventory.swift_shadow_needed([("T", "docs/ARCHITECTURE.md")]))
+
     def test_git_diff_includes_rename_source(self):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
