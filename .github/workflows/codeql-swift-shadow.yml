@@ -13,7 +13,42 @@ concurrency:
 permissions: {}
 
 jobs:
+  pr-inputs:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      decision: ${{ steps.diff.outputs.decision }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check Swift shadow inputs
+        id: diff
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          classifier="$RUNNER_TEMP/swift-diff-inventory.py"
+          if git show "$BASE_SHA:scripts/factory/diff_inventory.py" > "$classifier" &&
+             merge_base="$(git merge-base --all "$BASE_SHA" "$HEAD_SHA")" &&
+             decision="$(python3 -I "$classifier" --swift-shadow "$merge_base" "$HEAD_SHA")"; then
+            if [ "$decision" = skip ]; then
+              echo "shadow skipped: no build inputs changed"
+              echo "decision=skip" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            echo "shadow running: unable to classify PR diff"
+          fi
+
   swift-shadow:
+    needs: pr-inputs
+    if: >-
+      ${{ !cancelled() && (github.event_name != 'pull_request' ||
+          needs.pr-inputs.result != 'success' || needs.pr-inputs.outputs.decision != 'skip') }}
     runs-on: macos-26
     timeout-minutes: 30
     permissions:

@@ -75,28 +75,12 @@ case "$phase" in
       echo "Multiple factory-main rulesets exist; resolve the ambiguity manually." >&2
       exit 1
     fi
-    payload="$(jq -n --argjson ci "$actions_id" --argjson factory "$FACTORY_APP_ID" '{
-        name: "factory-main", target: "branch", enforcement: "active", bypass_actors: [],
-        conditions: {ref_name: {include: ["refs/heads/main"], exclude: []}},
-        rules: [
-          {type: "deletion"},
-          {type: "non_fast_forward"},
-          {type: "pull_request", parameters: {
-            required_approving_review_count: 0, dismiss_stale_reviews_on_push: false,
-            require_code_owner_review: false, require_last_push_approval: false,
-            required_review_thread_resolution: false
-          }},
-          {type: "required_status_checks", parameters: {
-            strict_required_status_checks_policy: true,
-            required_status_checks: [
-              {context: "ci-core", integration_id: $ci},
-              {context: "ci-ios", integration_id: $ci},
-              {context: "factory/plan-scope", integration_id: $factory},
-              {context: "factory/privacy", integration_id: $factory}
-            ]
-          }}
-        ]
-      }')"
+    current=null
+    if [[ -n "$ruleset" ]]; then
+      current="$(gh api "$api/rulesets/$ruleset")"
+      jq -e 'type == "object"' <<<"$current" >/dev/null
+    fi
+    payload="$(python3 "$(dirname "$0")/ruleset.py" build "$actions_id" "$FACTORY_APP_ID" <<<"$current")"
     if [[ -n "$ruleset" ]]; then
       printf '%s\n' "$payload" | gh api --method PUT "$api/rulesets/$ruleset" --input - --silent
     else
