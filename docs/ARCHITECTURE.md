@@ -39,6 +39,18 @@ flowchart LR
 
 Strict CI live. Trusted scope, privacy, invariants and review gates not enforced.
 
+### Public dashboard
+
+`factory-dashboard.yml` rebuilds the [Pages dashboard](https://kivarsha.github.io/changelog/)
+from public issue and PR metadata on factory events, manual dispatch and a
+backup schedule. It runs from `main`; upstream run artifacts and PR code never
+enter the build. The snapshot job screens `data.json` before upload. Only the
+deploy job can publish to Pages.
+
+The page fetches the same-origin snapshot every 60 seconds. A CSS breakpoint
+switches stage columns to a compact list. Cards link to GitHub; the dashboard
+cannot approve, assign or merge work.
+
 ## Invariants
 
 - Core imports no UI, storage or backend frameworks and has zero dependencies.
