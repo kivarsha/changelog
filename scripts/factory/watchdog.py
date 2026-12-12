@@ -61,8 +61,10 @@ def metric(action, number=None):
     print("factory-metric:v1 " + json.dumps(event, sort_keys=True), flush=True)
 
 
-def run(*args, allowed=(0,)):
-    result = subprocess.run(["gh", *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+def run(*args, allowed=(0,), input_data=None):
+    result = subprocess.run(
+        ["gh", *args], input=input_data, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+    )
     if result.returncode not in allowed:
         raise operation_error(args, result.stderr)
     return result.stdout
@@ -82,6 +84,10 @@ def api(path, *, paginate=False):
 
 def write(path, *args):
     run("api", "--method", "POST", path, *args)
+
+
+def write_json(path, method, body):
+    return run("api", "--method", method, path, "--input", "-", input_data=json.dumps(body))
 
 
 def safe_branch(name):
@@ -354,9 +360,8 @@ def process_report(repo, found, now):
         if not any(label["name"] == "factory:stalled" for label in labels):
             run("label", "create", "factory:stalled", "--repo", repo, "--color", "b60205")
             metric("stalled_label_created")
-        output = run("api", "--method", "POST", f"repos/{repo}/issues",
-                     "-f", "title=Factory stalled work", "-f", f"body={body}",
-                     "-f", "labels[]=factory:stalled")
+        output = write_json(f"repos/{repo}/issues", "POST",
+                            {"title": "Factory stalled work", "body": body, "labels": ["factory:stalled"]})
         number = json.loads(output)["number"]
         metric("report_created", number)
     else:
@@ -365,7 +370,7 @@ def process_report(repo, found, now):
             write(f"repos/{repo}/issues/{number}/labels", "-f", "labels[]=factory:stalled")
             metric("report_labeled", number)
         if report["body"] != body:
-            run("api", "--method", "PATCH", f"repos/{repo}/issues/{number}", "-f", f"body={body}")
+            write_json(f"repos/{repo}/issues/{number}", "PATCH", {"body": body})
             metric("report_updated", number)
     if any(age(now, state[key]["since"]) >= timedelta(hours=2, minutes=30 if key.startswith("branch:") else 0)
            for key in visible if not key.startswith("repair:")):

@@ -431,7 +431,9 @@ jobs:
             ' <<<"$managed")"
             slots="$(jq 'length' <<<"$occupied")"
             if (( slots >= ASSIGN_LIMIT )); then return; fi
-            pending="$(jq -cnr --argjson assigned "$assigned" --argjson reserved "$reserved" --argjson managed "$managed" '
+            pending="$(jq -cnr --slurpfile assigned <(printf '%s' "$assigned") --slurpfile reserved <(printf '%s' "$reserved") \
+              --slurpfile managed <(printf '%s' "$managed") '
+              $assigned[0] as $assigned | $reserved[0] as $reserved | $managed[0] as $managed |
               ([$assigned[][] | select(has("pull_request") | not) |
                 select(any(.assignees[]?; .id == 198982749 or .login == "copilot-swe-agent[bot]")) | .number] +
                 ($reserved - [$managed[].number])) | unique | .[]
@@ -451,7 +453,9 @@ jobs:
                     }
                   }}
                 }' -f owner="${GH_REPO%%/*}" -f name="${GH_REPO#*/}" -F number="$number")"
-              if ! jq -e --arg repo "$GH_REPO" --argjson number "$number" --argjson managed "$managed" '
+              if ! jq -e --arg repo "$GH_REPO" --argjson number "$number" \
+                --slurpfile managed <(printf '%s' "$managed") '
+                $managed[0] as $managed |
                 .data.repository.issue as $issue |
                 ([$issue.timelineItems.nodes[]? | select(.assignee.login == "copilot-swe-agent[bot]" or
                   .assignee.login == "copilot-swe-agent") | .createdAt] | max) as $assigned |
@@ -470,7 +474,8 @@ jobs:
           has_capacity() {
             if (( slots >= ASSIGN_LIMIT )); then return 1; fi
             if (( slots < ASSIGN_LIMIT - 1 )); then return 0; fi
-            jq -e --argjson number "$1" --argjson occupied "$occupied" '
+            jq -e --argjson number "$1" --slurpfile occupied <(printf '%s' "$occupied") '
+              $occupied[0] as $occupied |
               any(.labels[]?; .name == "factory:unblocker") or
               any($occupied[]; (.body // "") | test("(?im)^\\s*(?:- )?blocked by #" + ($number | tostring) + "[. \\t]*$"))
             ' "$issue_file" >/dev/null
@@ -488,8 +493,8 @@ jobs:
             while IFS= read -r other; do
               [[ "$other" =~ ^[1-9][0-9]*$ ]] || continue
               files="$(pull_paths "$other")" || exit 1
-              if jq -en --argjson files "$files" --argjson hints "$hints" \
-                'any($hints[]; . as $hint |
+              if jq -en --slurpfile files <(printf '%s' "$files") --slurpfile hints <(printf '%s' "$hints") \
+                '$files[0] as $files | $hints[0] as $hints | any($hints[]; . as $hint |
                   any($files[]; . == $hint or
                     (($hint | contains("/") | not) and (split("/") | last) == $hint)))' >/dev/null; then
                 summary "Skipped #$number: file overlap with PR #$other."

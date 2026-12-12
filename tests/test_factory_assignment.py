@@ -36,7 +36,7 @@ class AssignmentWorkflowTests(unittest.TestCase):
                        inbox=None, cards=(), next_reactions=None, next_comments=None, next_issue=None,
                        live_card=None, inboxes=None, retract_during_overlap=False,
                        queue=None, pulls=None, files=None, linked=None, passes=1,
-                       expected_order=None, limit=3, major=False, other_comments=None):
+                       expected_order=None, limit=3, major=False, other_comments=None, incomplete_files=False):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             def at_issue(items, number):
@@ -66,14 +66,22 @@ class AssignmentWorkflowTests(unittest.TestCase):
             for item in queue:
                 number = item["number"]
                 entries = other_comments if number == 8 and other_comments is not None else comments
-                (root / f"comments-{number}.json").write_text(json.dumps([at_issue(entries, number)]))
+                entries = at_issue(entries, number)
+                (root / f"comments-{number}.json").write_text(json.dumps(
+                    [entries[i:i + 100] for i in range(0, len(entries), 100)] or [[]]))
             inbox_items = inboxes if inboxes is not None else ([inbox] if inbox else [])
-            (root / "queue.json").write_text(json.dumps([queue + inbox_items]))
+            items = queue + inbox_items
+            (root / "queue.json").write_text(json.dumps(
+                [items[i:i + 100] for i in range(0, len(items), 100)] or [[]]))
             for pull in pulls or []:
                 (root / f"pull-{pull['number']}.json").write_text(json.dumps(pull))
-            (root / "pulls.json").write_text(json.dumps([pulls or []]))
+            items = pulls or []
+            (root / "pulls.json").write_text(json.dumps(
+                [items[i:i + 100] for i in range(0, len(items), 100)] or [[]]))
             for number, paths in (files or {}).items():
-                (root / f"files-{number}.json").write_text(json.dumps([[{"filename": path} for path in paths]]))
+                entries = [{"filename": path} for path in paths]
+                (root / f"files-{number}.json").write_text(json.dumps(
+                    [entries[i:i + 100] for i in range(0, len(entries), 100)] or [[]]))
             (root / "linked.json").write_text(json.dumps({"data": {"repository": {"issue": linked}}}))
             mock = root / "gh"
             mock.write_text(
@@ -127,7 +135,7 @@ class AssignmentWorkflowTests(unittest.TestCase):
             }
             for _ in range(passes):
                 result = subprocess.run(["bash", "-c", self.script], env=env, capture_output=True, text=True)
-                if missing_assignment or sweep_failure or sweep_read_failure or missing_model or invalid_reactions:
+                if missing_assignment or sweep_failure or sweep_read_failure or missing_model or invalid_reactions or incomplete_files:
                     self.assertNotEqual(result.returncode, 0)
                 else:
                     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -215,6 +223,20 @@ class AssignmentWorkflowTests(unittest.TestCase):
                             expected_order=[7])
         self.run_assignment(issue, other_comments, next_comments=comments, queue=[self.queue_item(7)],
                             pulls=[active], files=files, expected_order=[])
+
+    def test_large_paginated_inventory_and_comment_history(self):
+        issue, comments = self.fixture()
+        comments[0]["body"] += "\nReview `target.swift`."
+        comments += [{"user": {"id": 1}, "body": "synthetic " + "x" * 1000}] * 498
+        pulls = [self.copilot_pull(number=n, body="x" * 2000) for n in range(10, 111)]
+        paths = [f"synthetic/{n:04d}-" + "x" * 80 + ".swift" for n in range(2998)]
+        paths.append("src/target.swift")
+        files = {pull["number"]: ["unrelated.swift"] for pull in pulls}
+        files[110] = paths
+        self.run_assignment(issue, comments, pulls=pulls, files=files, limit=103, expected_order=[])
+        files[110] = paths + ["one-more.swift"]
+        self.run_assignment(issue, comments, pulls=pulls, files=files, limit=103,
+                            expected_order=[], incomplete_files=True)
 
     def test_counts_one_slot_per_assignment_and_releases_closed_pr(self):
         issue, comments = self.fixture()

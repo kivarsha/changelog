@@ -199,8 +199,9 @@ jobs:
             local checks
             checks="$(gh pr checks "$number" --repo "$GH_REPO" --required --json name,state)" || return 1
             gh api --paginate --slurp "repos/$GH_REPO/commits/$checked_sha/check-runs?filter=latest&per_page=100" |
-              jq -e --argjson rules "$rules" --argjson checks "$checks" --arg issuer "$issuer" \
+              jq -e --slurpfile rules <(printf '%s' "$rules") --slurpfile checks <(printf '%s' "$checks") --arg issuer "$issuer" \
                 --argjson trusted "$trusted" --arg binding "factory:v1:$number:$checked_base:$checked_sha" --arg head "$checked_sha" '
+                $rules[0] as $rules | $checks[0] as $checks |
                 [.[] | .check_runs[]] as $runs |
                 [$rules[][] | select(.type == "required_status_checks") |
                  .parameters.required_status_checks[]] as $contexts |

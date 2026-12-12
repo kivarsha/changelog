@@ -24,7 +24,7 @@ class CommandAcknowledgmentTests(unittest.TestCase):
         cls.script = cls.job["steps"][0]["run"]
 
     def run_ack(self, body="/decide A", *, edited=False, enabled=False, existing=False, outsider=False,
-                conflicting=False, inbox=False, linked=False, label="needs:decision"):
+                conflicting=False, inbox=False, linked=False, label="needs:decision", extra_comments=0):
         plan = example() | {"decision_needed": True, "options": ["One", "Two"]}
         timestamp = "2026-01-03T00:00:00Z"
         comment = {"id": 90, "user": {"login": "other" if outsider else "kivarsha"},
@@ -44,10 +44,12 @@ class CommandAcknowledgmentTests(unittest.TestCase):
             comments.append({"user": {"id": 41898282}, "body": "<!-- factory-command-ack:v1:90 -->"})
         if linked:
             comments.append({"user": {"id": 41898282}, "body": "<!-- factory-inbox:v1:42:50:51 -->"})
+        comments.extend({"user": {"id": 1}, "body": "x" * 1000} for _ in range(extra_comments))
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "comment").write_text(json.dumps(comment))
-            (root / "pages").write_text(json.dumps([comments]))
+            (root / "pages").write_text(json.dumps(
+                [comments[i:i + 100] for i in range(0, len(comments), 100)]))
             issue = {"state": "open", "labels": [{"name": label}]}
             if inbox:
                 issue.update(user={"id": 41898282}, body="<!-- factory-decisions-inbox:v1 -->")
@@ -111,5 +113,10 @@ class CommandAcknowledgmentTests(unittest.TestCase):
 
     def test_legacy_ack_survives_label_reconciliation(self):
         status, log = self.run_ack(label="decision:made")
+        self.assertEqual(status, 0)
+        self.assertIn("content=+1", log)
+
+    def test_large_paginated_history_accepts_valid_decision(self):
+        status, log = self.run_ack(extra_comments=500)
         self.assertEqual(status, 0)
         self.assertIn("content=+1", log)

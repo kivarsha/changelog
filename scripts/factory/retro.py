@@ -9,7 +9,7 @@ from urllib.parse import urlencode
 
 from scripts.factory import queue_metrics
 from scripts.factory.metrics import KEYS, collect
-from scripts.factory.watchdog import BOT_ID, api, run, timestamp
+from scripts.factory.watchdog import BOT_ID, api, run, timestamp, write_json
 
 
 LABEL = "factory:improve"
@@ -40,10 +40,9 @@ def marked_comment(comments, marker):
 
 def save_comment(repo, number, existing, body):
     if not existing:
-        run("api", "--method", "POST", f"repos/{repo}/issues/{number}/comments", "-f", f"body={body}")
+        write_json(f"repos/{repo}/issues/{number}/comments", "POST", {"body": body})
     elif existing["body"] != body:
-        run("api", "--method", "PATCH", f"repos/{repo}/issues/comments/{int(existing['id'])}",
-            "-f", f"body={body}")
+        write_json(f"repos/{repo}/issues/comments/{int(existing['id'])}", "PATCH", {"body": body})
 
 
 def ledger(comments, day):
@@ -103,8 +102,8 @@ def publish_proposals(repo, records, sunday, now):
             labels = api(f"repos/{repo}/labels?per_page=100", paginate=True)
             if not any(label["name"] == LABEL for label in labels):
                 run("label", "create", LABEL, "--repo", repo, "--color", "1d76db")
-        issue = json.loads(run("api", "--method", "POST", f"repos/{repo}/issues",
-                               "-f", f"title={title}", "-f", f"body={body}", "-f", f"labels[]={LABEL}"))
+        issue = json.loads(write_json(f"repos/{repo}/issues", "POST",
+                                      {"title": title, "body": body, "labels": [LABEL]}))
         links.append(int(issue["number"]))
         slots -= 1
     return links

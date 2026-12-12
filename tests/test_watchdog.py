@@ -106,6 +106,16 @@ class WatchdogTests(unittest.TestCase):
             self.assertEqual(str(error), "repos/kivarsha/changelog/branches/{branch}: HTTP 404")
             self.assertEqual(watchdog.error_description(RuntimeError("secret")), "RuntimeError")
 
+    def test_write_json_streams_large_body_on_stdin(self):
+        body = {"body": "synthetic " * 100_000}
+        result = subprocess.CompletedProcess([], 0, '{"number":42}', "")
+        with patch.object(watchdog.subprocess, "run", return_value=result) as request:
+            self.assertEqual(watchdog.write_json("repos/org/repo/issues", "POST", body), result.stdout)
+        command = request.call_args.args[0]
+        self.assertIn("--input", command)
+        self.assertNotIn(json.dumps(body), command)
+        self.assertEqual(request.call_args.kwargs["input"], json.dumps(body))
+
     def test_only_stale_red_or_draft_is_reported(self):
         self.assertTrue(watchdog.stalled(pull(), "red", ago(3), NOW))
         self.assertTrue(watchdog.stalled(pull(draft=True), "unknown", None, NOW))
@@ -300,11 +310,12 @@ class WatchdogTests(unittest.TestCase):
         found = {"branch:work": {"fingerprint": SHA, "text": "- Branch: `work`"}}
         with patch.object(watchdog, "api", side_effect=[[], [{"name": "factory:stalled"}]]), \
              patch.object(watchdog, "write") as write, \
-             patch.object(watchdog, "run", return_value='{"number":42}') as run, \
+             patch.object(watchdog, "write_json", return_value='{"number":42}') as write_json, \
              patch.object(watchdog, "metric") as metric:
             watchdog.process_report(repo, found, NOW)
-            self.assertIn("labels[]=factory:stalled", run.call_args.args)
-            self.assertIn("No stalled work.", run.call_args.args[-3])
+            self.assertEqual(write_json.call_args.args[:2], ("repos/kivarsha/changelog/issues", "POST"))
+            self.assertEqual(write_json.call_args.args[2]["labels"], ["factory:stalled"])
+            self.assertIn("No stalled work.", write_json.call_args.args[2]["body"])
             write.assert_not_called()
             metric.assert_called_once_with("report_created", 42)
 
@@ -331,10 +342,10 @@ class WatchdogTests(unittest.TestCase):
         report = {"number": 42, "user": {"id": watchdog.BOT_ID},
                   "body": watchdog.REPORT_MARKER + "\n" + watchdog.STATE_MARKER + json.dumps(state) + " -->",
                   "labels": [{"name": "factory:stalled"}]}
-        with patch.object(watchdog, "api", side_effect=[[report]]), patch.object(watchdog, "run") as run, \
+        with patch.object(watchdog, "api", side_effect=[[report]]), patch.object(watchdog, "write_json") as write_json, \
              patch.object(watchdog, "write") as write:
             watchdog.process_report(repo, found, NOW)
-            self.assertIn("two repair requests used", run.call_args.args[-1])
+            self.assertIn("two repair requests used", write_json.call_args.args[2]["body"])
             write.assert_not_called()
 
     def test_branch_requires_30_minutes_observed_without_progress(self):
@@ -346,14 +357,14 @@ class WatchdogTests(unittest.TestCase):
         report = {"number": 42, "user": {"id": watchdog.BOT_ID}, "body": body,
                   "labels": [{"name": "factory:stalled"}]}
         with patch.object(watchdog, "api", return_value=[report]), \
-             patch.object(watchdog, "run") as run, patch.object(watchdog, "metric"):
+             patch.object(watchdog, "write_json") as write_json, patch.object(watchdog, "metric"):
             watchdog.process_report(repo, found, NOW)
-            self.assertIn("- Branch: `work`", run.call_args.args[-1])
+            self.assertIn("- Branch: `work`", write_json.call_args.args[2]["body"])
         found["branch:work"]["fingerprint"] = "b" * 40
         with patch.object(watchdog, "api", return_value=[report]), \
-             patch.object(watchdog, "run") as run, patch.object(watchdog, "metric"):
+             patch.object(watchdog, "write_json") as write_json, patch.object(watchdog, "metric"):
             watchdog.process_report(repo, found, NOW)
-            self.assertIn("No stalled work.", run.call_args.args[-1])
+            self.assertIn("No stalled work.", write_json.call_args.args[2]["body"])
 
     def test_digest_links_waiting_issues_and_the_bot_inbox(self):
         issues = [
@@ -363,9 +374,9 @@ class WatchdogTests(unittest.TestCase):
             {"number": 16, "user": {"id": 1}, "labels": [{"name": "decision:made"}]},
         ]
         with patch.object(watchdog, "api", side_effect=[issues, [{"name": "factory:stalled"}]]), \
-             patch.object(watchdog, "run", return_value='{"number":42}') as run:
+             patch.object(watchdog, "write_json", return_value='{"number":42}') as write_json:
             watchdog.process_report("kivarsha/changelog", {"pr:7": {"fingerprint": SHA, "text": "#7"}}, NOW)
-            body = run.call_args.args[-3]
+            body = write_json.call_args.args[2]["body"]
             self.assertIn("[Decisions inbox](https://github.com/kivarsha/changelog/issues/12)", body)
             self.assertIn("Waiting: #14", body)
             self.assertNotIn("#16", body)
@@ -390,10 +401,10 @@ class WatchdogTests(unittest.TestCase):
             write.assert_not_called()
         found["pr:7"]["fingerprint"] = "b" * 40
         with patch.object(watchdog, "api", return_value=[report]), \
-             patch.object(watchdog, "write") as write, patch.object(watchdog, "run") as run, \
+             patch.object(watchdog, "write") as write, patch.object(watchdog, "write_json") as write_json, \
              patch.object(watchdog, "metric"):
             watchdog.process_report(repo, found, NOW)
-            self.assertIn(NOW.isoformat(), run.call_args.args[-1])
+            self.assertIn(NOW.isoformat(), write_json.call_args.args[2]["body"])
             write.assert_not_called()
 
     def test_report_clears_resolved_work_and_rejects_duplicate_reports(self):
@@ -404,10 +415,10 @@ class WatchdogTests(unittest.TestCase):
         report = {"number": 42, "user": {"id": watchdog.BOT_ID}, "body": body,
                   "labels": [{"name": "factory:stalled"}]}
         with patch.object(watchdog, "api", return_value=[report]), \
-             patch.object(watchdog, "run") as run, patch.object(watchdog, "write") as write, \
+             patch.object(watchdog, "write_json") as write_json, patch.object(watchdog, "write") as write, \
              patch.object(watchdog, "metric"):
             watchdog.process_report(repo, {}, NOW)
-            self.assertIn("No stalled work.", run.call_args.args[-1])
+            self.assertIn("No stalled work.", write_json.call_args.args[2]["body"])
             write.assert_not_called()
         with patch.object(watchdog, "api", return_value=[report, report]):
             with self.assertRaises(ValueError):
