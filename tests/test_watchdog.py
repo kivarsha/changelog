@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from scripts.factory import parking, watchdog
+from tests.test_assignment_isolation import WORKFLOWS, load_workflow
 
 
 NOW = datetime(2026, 12, 11, 12, tzinfo=timezone.utc)
@@ -26,6 +27,25 @@ def pull(**overrides):
 
 
 class WatchdogTests(unittest.TestCase):
+    def test_check_permissions_cover_required_status_inspection(self):
+        permissions = load_workflow(WORKFLOWS / "factory-watchdog.yml")["jobs"]["watchdog"]["permissions"]
+        self.assertEqual(permissions["checks"], "read")
+        self.assertEqual(permissions["statuses"], "read")
+
+    def test_api_failure_reports_only_endpoint_and_http_status(self):
+        result = subprocess.CompletedProcess([], 1, "", "secret response body (HTTP 403)")
+        with patch.object(watchdog.subprocess, "run", return_value=result), \
+             patch.dict(os.environ, {"GH_REPO": "kivarsha/changelog"}):
+            with self.assertRaises(watchdog.GitHubOperationError) as failure:
+                watchdog.run("api", "repos/kivarsha/changelog/issues/27/comments?token=secret")
+            self.assertEqual(str(failure.exception), "repos/kivarsha/changelog/issues/27/comments: HTTP 403")
+            self.assertNotIn("secret", watchdog.error_description(failure.exception))
+            error = watchdog.operation_error(
+                ("api", "repos/kivarsha/changelog/branches/secret-branch"), "HTTP 404 secret body"
+            )
+            self.assertEqual(str(error), "repos/kivarsha/changelog/branches/{branch}: HTTP 404")
+            self.assertEqual(watchdog.error_description(RuntimeError("secret")), "RuntimeError")
+
     def test_only_stale_red_or_draft_is_reported(self):
         self.assertTrue(watchdog.stalled(pull(), "red", ago(3), NOW))
         self.assertTrue(watchdog.stalled(pull(draft=True), "unknown", None, NOW))
@@ -54,6 +74,10 @@ class WatchdogTests(unittest.TestCase):
             result.returncode = 2
             with self.assertRaises(RuntimeError):
                 watchdog.check_state(7)
+            result.returncode, result.stdout, result.stderr = 1, "", "secret response (HTTP 403)"
+            with self.assertRaises(watchdog.GitHubOperationError) as failure:
+                watchdog.check_state(7)
+            self.assertEqual(str(failure.exception), "graphql/checks: HTTP 403")
 
     def test_trust_and_branch_limits(self):
         self.assertTrue(watchdog.trusted_pull(pull(), "kivarsha/changelog", {"kivarsha"}))
