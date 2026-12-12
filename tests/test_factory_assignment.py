@@ -32,7 +32,7 @@ class AssignmentWorkflowTests(unittest.TestCase):
     def run_assignment(self, issue, comments, edited_at=None, missing_assignment=False,
                        sweep_failure=False, sweep_read_failure=False, expected_model="gpt-6.2-sol",
                        missing_model=False, reactions=None, invalid_reactions=False,
-                       inbox=None, cards=(), next_reactions=None, next_comments=None, live_card=None):
+                       inbox=None, cards=(), next_reactions=None, next_comments=None, live_card=None, inboxes=None):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             def at_issue(items, number):
@@ -43,6 +43,7 @@ class AssignmentWorkflowTests(unittest.TestCase):
             (root / "second_comments.json").write_text(json.dumps([at_issue(comments, 8)]))
             (root / "reactions.json").write_text(json.dumps([reactions or []]))
             (root / "inbox.json").write_text(json.dumps(inbox))
+            (root / "inboxes.json").write_text(json.dumps([inboxes if inboxes is not None else ([inbox] if inbox else [])]))
             (root / "cards.json").write_text(json.dumps([at_issue(cards, 77)]))
             for item in at_issue(comments, 7) + at_issue(cards, 77):
                 if "id" in item:
@@ -74,6 +75,7 @@ class AssignmentWorkflowTests(unittest.TestCase):
                 "if [ -f \"$FIXTURE_ROOT/next_comments.json\" ]; then "
                 "mv \"$FIXTURE_ROOT/next_comments.json\" \"$FIXTURE_ROOT/comments.json\"; fi ;;\n"
                 "  *'issues?state=open'*) printf '%s\\n' '[[{\"number\":7},{\"number\":8}]]' ;;\n"
+                "  *'issues?state=all'*) cat \"$FIXTURE_ROOT/inboxes.json\" ;;\n"
                 "  *issues/7*) if [ \"$READ_FAILURE\" = 1 ]; then exit 1; fi; cat \"$FIXTURE_ROOT/issue.json\" ;;\n"
                 "  *) cat \"$FIXTURE_ROOT/issue.json\" ;;\n"
                 "esac\n"
@@ -170,7 +172,7 @@ class AssignmentWorkflowTests(unittest.TestCase):
         comments[-1]["body"] = LEGACY_REACTIONS
         ack = {"user": {"id": 41898282}, "body": "<!-- factory-reaction-ack:v1:42:101 -->",
                "created_at": "2026-01-03T00:01:00Z", "updated_at": "2026-01-03T00:01:00Z"}
-        reaction = {"id": 101, "user": {"login": "kivarsha"}, "content": "tada",
+        reaction = {"id": 101, "user": {"login": "kivarsha"}, "content": "hooray",
                     "created_at": "2026-01-03T00:00:00Z"}
         self.assertFalse(self.run_assignment(issue, comments, reactions=[reaction]))
         self.assertTrue(self.run_assignment(issue, comments + [ack], reactions=[reaction],
@@ -213,7 +215,7 @@ class AssignmentWorkflowTests(unittest.TestCase):
                  "updated_at": "2026-01-03T00:00:00Z"}
         receipt = {"id": 101, "user": bot, "created_at": "2026-01-03T00:01:00Z",
                    "updated_at": "2026-01-03T00:01:00Z", "body": (
-                       f"Recorded your choice: {letter} (2026-01-03).\n\n"
+                       f"Recorded your choice: {letter} (2026-01-03T00:00:00Z).\n\n"
                        f"<!-- factory-answer:v1:42:60:{kind}:100:{letter} -->")}
         return (issue, entries + [link, receipt], card, reply,
                 {"inbox": inbox, "expected_model": "gpt-6.2-astra"})
@@ -240,10 +242,37 @@ class AssignmentWorkflowTests(unittest.TestCase):
             self.assertFalse(self.run_assignment(issue, entries[:2] + [entries[-2] | bad_link, entries[-1]],
                                                  cards=[card], **args))
         for extra in ([], [entries[-1] | {"updated_at": "2026-01-05T00:00:00Z"}],
+                      [entries[-1] | {"body": entries[-1]["body"].replace("00:00:00Z", "00:00:01Z")}],
                       [entries[-1] | {"body": entries[-1]["body"].replace("reaction:100:", "inbox:100:")}],
                       [entries[-1], entries[-1] | {"id": 102, "body": entries[-1]["body"].replace(":100:", ":99:")}]):
             self.assertFalse(self.run_assignment(issue, entries[:-1] + extra, cards=[card], **args))
         self.assertFalse(self.run_assignment(issue, entries, cards=[card], **(args | {"reactions": []})))
+
+    def test_owner_correction_during_receipt_write(self):
+        issue, entries, card, event, args = self.bound_fixture()
+        newer = event | {"id": 102, "created_at": "2026-01-03T00:00:10Z", "content": "hooray"}
+        args["reactions"] = [event | {"content": "rocket"}, newer]
+        self.assertFalse(self.run_assignment(issue, entries, cards=[card], **args))
+        corrected = entries[-1] | {"id": 103, "body": (
+            "Recorded your choice: B (2026-01-03T00:00:10Z).\n\n<!-- factory-answer:v1:42:60:reaction:102:B -->")}
+        updated = card | {"body": card["body"].replace("A (", "B (")}
+        self.assertTrue(self.run_assignment(issue, entries + [corrected], cards=[updated], **args))
+        self.assertFalse(self.run_assignment(issue, entries + [corrected], cards=[card],
+                                             **(args | {"reactions": args["reactions"][:1]})))
+        delayed = entries[-1] | {"id": 105}
+        self.assertFalse(self.run_assignment(issue, entries[:-1] + [corrected, delayed], cards=[updated], **args))
+
+    def test_recorded_pause_survives_retraction_before_card_restore(self):
+        issue, entries, card, event, args = self.bound_fixture()
+        args["reactions"] = [event | {"content": "rocket"}]
+        messages = {"hold": "You put this decision on hold.",
+                    "ambiguous": "Two answers arrived together. Leave only your choice. If the card reopened, send it again."}
+        for kind, seconds, expected in (("hold", "11", False), ("hold", "00", False),
+                                        ("ambiguous", "11", False), ("ambiguous", "00", True)):
+            pause = entries[-1] | {"id": 104, "body": (
+                f"#7: {messages[kind]}\n\n<!-- factory-inbox-status:v1:42:60:{kind}:2026-01-03T00:00:{seconds}+00:00 -->")}
+            self.assertEqual(self.run_assignment(issue, entries, cards=[card, pause], **args),
+                             expected, (kind, seconds))
 
     def test_partial_reconciliation_never_authorizes_assignment(self):
         issue, entries, card, event, args = self.bound_fixture()
@@ -303,6 +332,20 @@ class AssignmentWorkflowTests(unittest.TestCase):
                       [legacy | {"updated_at": card["created_at"]}], [legacy | {"id": card["id"]}],
                       [legacy | {"body": LEGACY_COMMANDS.replace("v2:42", "v2:1")}]):
             self.assertFalse(self.run_assignment(issue, entries + extra, **args))
+
+    def test_missing_source_binding_cannot_hide_orphan_inbox_card(self):
+        issue, entries, card, event, args = self.bound_fixture()
+        legacy = self.fixture(decision=True)[1][-1]
+        approved = entries[:2] + [legacy, event | {"body": "/approve"}]
+        args["reactions"] = [event | {"id": 111, "created_at": "2026-01-04T00:00:00Z", "content": "-1"}]
+        self.assertTrue(self.run_assignment(issue, approved, **args))
+        orphan = card | {"body": "Source: https://github.com/kivarsha/changelog/issues/7#issuecomment-42\n\n"
+                         "<!-- factory-decision:v2:42 -->", "updated_at": card["created_at"]}
+        self.assertFalse(self.run_assignment(issue, approved, cards=[orphan], **args))
+        self.assertFalse(self.run_assignment(issue, approved, cards=[card], **args))
+        self.assertFalse(self.run_assignment(issue, approved + [entries[-1]], **args))
+        self.assertFalse(self.run_assignment(issue, approved, inboxes=[args["inbox"], args["inbox"] | {"number": 78}],
+                                             **args))
 
     def test_legacy_prose_approval_does_not_authorize_an_inbox_card(self):
         issue, entries = self.fixture(decision=True)

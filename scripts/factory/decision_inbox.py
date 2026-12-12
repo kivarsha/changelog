@@ -43,7 +43,16 @@ def _post(path, **fields):
     return json.loads(_gh("api", "--method", "POST", path, *args))
 
 
-def ensure_inbox(repo):
+def _verified_inbox(inbox):
+    if not (_bot(inbox) and inbox.get("title") == "Decisions" and inbox.get("state") == "open"
+            and inbox.get("body") == INBOX_MARKER and "pull_request" not in inbox):
+        raise ValueError("unverified Decisions inbox")
+    _positive_id(inbox["number"])
+    return inbox
+
+
+def find_inbox(repo):
+    """Read the identity, without creating an issue or changing its pin."""
     # REST listing avoids search-index lag after an interrupted create.
     pages = json.loads(_gh("api", "--paginate", "--slurp",
                            f"repos/{repo}/issues?state=all&per_page=100"))
@@ -51,11 +60,14 @@ def ensure_inbox(repo):
                   and (i.get("body") == INBOX_MARKER or i.get("title") == "Decisions")]
     if len(candidates) > 1:
         raise ValueError("ambiguous Decisions inbox")
-    inbox = candidates[0] if candidates else _post(f"repos/{repo}/issues", title="Decisions", body=INBOX_MARKER)
-    if not (_bot(inbox) and inbox.get("title") == "Decisions" and inbox.get("state") == "open"
-            and inbox.get("body") == INBOX_MARKER and "pull_request" not in inbox):
-        raise ValueError("unverified Decisions inbox")
-    number = str(_positive_id(inbox["number"]))
+    return _verified_inbox(candidates[0]) if candidates else None
+
+
+def ensure_inbox(repo):
+    inbox = find_inbox(repo)
+    if inbox is None:
+        inbox = _verified_inbox(_post(f"repos/{repo}/issues", title="Decisions", body=INBOX_MARKER))
+    number = str(inbox["number"])
     pinned = json.loads(_gh("issue", "view", number, "--repo", repo, "--json", "isPinned"))["isPinned"]
     if pinned is False:
         _gh("issue", "pin", number, "--repo", repo)
@@ -95,22 +107,31 @@ def card_body(repo, number, plan, plan_id):
             f"Source: {_link(repo, number, plan_id)}\n\n<!-- factory-decision:v2:{plan_id} -->")
 
 
+def find_card(repo, number, plan_id, inbox_comments):
+    """Read a possible interrupted publication. Only ensure_card can verify it."""
+    marker = f"<!-- factory-decision:v2:{plan_id} -->"
+    source_line = f"Source: {_link(repo, number, plan_id)}"
+    cards = [c for c in inbox_comments if _bot(c) and
+             (marker in c["body"] or source_line in c["body"].splitlines())]
+    if len(cards) > 1:
+        raise ValueError("ambiguous inbox card")
+    return cards[0] if cards else None
+
+
 def ensure_card(repo, inbox, issue, plan, plan_id, source_comments, inbox_comments):
     number, inbox_number = issue["number"], inbox["number"]
     canonical = card_body(repo, number, plan, plan_id)
     marker = f"<!-- factory-decision:v2:{plan_id} -->"
     source_url = f"https://api.github.com/repos/{repo}/issues/{number}"
     inbox_url = f"https://api.github.com/repos/{repo}/issues/{inbox_number}"
-    source_line = f"Source: {_link(repo, number, plan_id)}"
     plans = [c for c in source_comments if c.get("id") == plan_id]
     if len(plans) != 1 or not (_bot(plans[0]) and _immutable(plans[0]) and plans[0].get("issue_url") == source_url):
         raise ValueError("unverified plan comment")
     plan_time = _time(plans[0])
     legacy = [c for c in source_comments if _bot(c) and marker in c["body"]]
     bindings = [c for c in source_comments if _bot(c) and "<!-- factory-inbox:v1:" in c["body"]]
-    cards = [c for c in inbox_comments if _bot(c) and
-             (marker in c["body"] or source_line in c["body"].splitlines())]
-    if len(bindings) > 1 or len(cards) > 1 or (bindings and not cards):
+    card = find_card(repo, number, plan_id, inbox_comments)
+    if len(bindings) > 1 or (bindings and card is None):
         raise ValueError("missing or ambiguous inbox card")
     if legacy:
         brief = legacy[0]
@@ -119,13 +140,13 @@ def ensure_card(repo, inbox, issue, plan, plan_id, source_comments, inbox_commen
                 and _positive_id(brief["id"]) > plan_id and _time(brief) >= plan_time):
             raise ValueError("source already has a decision brief")
         # A reply to a legacy brief must not turn into a new request.
-        if any(c.get("user", {}).get("login", "").casefold() == "kivarsha"
-               and _time(c) > _time(brief) and (not cards or _time(c) <= _time(cards[0]))
-               for c in source_comments):
-            raise ValueError("legacy decision already has a reply")
-    if cards:
-        card = cards[0]
-    else:
+        for c in source_comments:
+            owner = c.get("user", {}).get("login", "").casefold() == "kivarsha"
+            reply = owner and (_time(c) >= _time(brief) or c["body"].strip() == "/reject" and _time(c) > plan_time)
+            ack = _bot(c) and "<!-- factory-command-ack:" in c["body"]
+            if (reply or ack) and (card is None or _time(c) <= _time(card)):
+                raise ValueError("legacy decision already has a reply")
+    if card is None:
         card = _post(f"repos/{repo}/issues/{inbox_number}/comments", body=canonical)
     link = source_body(repo, inbox_number, plan_id, card["id"])
     previous = legacy[0] if legacy else plans[0]

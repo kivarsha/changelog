@@ -144,8 +144,8 @@ class DecisionTests(unittest.TestCase):
         card.update(body=calls[1][-1].removeprefix("body="), updated_at=self.comments[-1]["created_at"])
         self.assertEqual(card["body"], "✅ Decided: A (2026-01-03)\n\n<!-- factory-decision:v2:42 -->")
         self.assertEqual(self.poll(plan, card, [first]), (True, []))
-        self.assertFalse(self.poll(plan, card, [reaction(72, 4, "tada")])[0])  # Same second as edit.
-        second = reaction(73, 5, "tada")
+        self.assertFalse(self.poll(plan, card, [reaction(72, 4, "hooray")])[0])  # Same second as edit.
+        second = reaction(73, 5, "hooray")
         result, calls = self.poll(plan, card, [first, second])
         self.assertTrue(result)
         self.assertTrue(calls[0][-1].endswith("<!-- factory-answer:v1:42:55:reaction:73:B -->"))
@@ -174,7 +174,7 @@ class DecisionTests(unittest.TestCase):
             result, calls = self.poll(plan, card, [self.comment(73, 5, "") | {"content": choice}], [good])
             self.assertFalse(result)
             self.assertEqual(calls[0][2], "8")
-        self.assertFalse(self.poll(plan, card, [self.comment(73, 4, "") | {"content": "tada"}], [good])[0])
+        self.assertFalse(self.poll(plan, card, [self.comment(73, 4, "") | {"content": "hooray"}], [good])[0])
         self.comments.append(self.comment(74, 2, "/reject"))
         rejected, calls = self.poll(plan, card, [], [good])
         self.assertIsNone(rejected)
@@ -188,6 +188,44 @@ class DecisionTests(unittest.TestCase):
         for invalid in ("/decide kivarsha/changelog#5 D", "/hold kivarsha/changelog#5",
                         "/question kivarsha/changelog#5"):
             self.assertFalse(self.poll(plan, card, [], [self.comment(81, 5, invalid)])[0])
+
+    def test_command_between_previous_poll_and_receipt_wins_even_after_interrupted_write(self):
+        plan, card = self.inbox_fixture()
+        original = self.comment(71, 3, "/decide A")
+        correction = self.comment(72, 4, "/decide B")
+        self.comments.append(original)
+        _, calls = self.poll(plan, card, [])
+        self.comments.extend([correction, self.comment(73, 5, calls[0][-1], bot=True)])
+        self.assertIn("2026-01-03T00:00:00Z", calls[0][-1])
+        for folded in (False, True):
+            with self.subTest(folded=folded):
+                current = (card | {"body": calls[1][-1].removeprefix("body="),
+                                   "updated_at": self.comment(74, 6, "")["created_at"]} if folded else card)
+                ok, writes = self.poll(plan, current, [])
+                self.assertTrue(ok)
+                self.assertIn("2026-01-04T00:00:00Z", writes[0][-1])
+                self.assertIn(":source:72:B -->", writes[0][-1])
+        # A restore raced the correction, and posting its receipt succeeded but collapsing failed.
+        restored = card | {"updated_at": self.comment(74, 6, "")["created_at"]}
+        ok, writes = self.poll(plan, restored, [])
+        self.assertTrue(ok)
+        self.comments.append(self.comment(75, 6, writes[0][-1], bot=True))
+        ok, retry = self.poll(plan, restored, [])
+        self.assertTrue(ok)
+        self.assertEqual(len(retry), 1)
+        self.assertIn("✅ Decided: B", retry[0][-1])
+
+    def test_tied_reactions_clarify_once_and_removal_resolves_on_canonical_card(self):
+        plan, card = self.inbox_fixture()
+        first = self.comment(71, 3, "") | {"content": "rocket"}
+        second = self.comment(72, 3, "") | {"content": "hooray"}
+        ok, calls = self.poll(plan, card, [first, second])
+        self.assertFalse(ok)
+        notice = self.comment(73, 4, calls[0][-1], bot=True)
+        self.assertEqual(self.poll(plan, card, [first, second], [notice]), (False, []))
+        ok, calls = self.poll(plan, card, [second], [notice])
+        self.assertTrue(ok)
+        self.assertIn(":reaction:72:B -->", calls[0][-1])
 
     def test_source_plan_identity_and_immutability(self):
         published = self.comments[0]
@@ -215,6 +253,7 @@ class DecisionTests(unittest.TestCase):
                  "labels": [{"name": l} for l in ("plan:posted", "needs:decision", "decision:made")]}
         with patch.object(decisions, "api", return_value=[issue]) as api, \
              patch.object(decisions, "comments", return_value=self.comments), \
+             patch.object(decisions.decision_inbox, "find_inbox", return_value=None) as lookup, \
              patch.object(decisions, "run") as run, patch.object(decisions.decision_inbox, "ensure_inbox") as create, \
              patch.dict(os.environ, {"GH_REPO": self.repo, "FACTORY_ALLOWED_AUTHORS": '["kivarsha"]',
                                      "FACTORY_ASSIGN_ENABLED": "true"}), patch.object(sys, "argv", ["decisions", "reconcile"]):
@@ -222,6 +261,29 @@ class DecisionTests(unittest.TestCase):
             self.assertIn("plan%3Aposted", api.call_args.args[0])
             run.assert_called_once_with("issue", "edit", "5", "--repo", self.repo, "--remove-label", "needs:decision")
             create.assert_not_called()
+            lookup.assert_called_once_with(self.repo)
+
+    def test_orphan_legacy_card_recovers_when_owner_replied_before_anchor(self):
+        plan = decisions.parse_comment(self.comments[0]["body"])
+        issue = {"number": 2, "user": {"login": "kivarsha"}, "labels": [{"name": "plan:posted"}], "assignees": []}
+        card = self.comment(55, 3, decisions.decision_inbox.card_body(self.repo, 2, plan, 42), bot=True)
+        card["issue_url"] = self.comments_url(8)
+        self.comments.append(self.comment(72, 4, "/decide B"))
+        binding = self.comment(73, 5, decisions.decision_inbox.source_body(self.repo, 8, 42, 55),
+                               bot=True) | {"issue_url": self.comments_url(2)}
+        with patch.object(decisions, "api", side_effect=[[issue], [], card]), \
+             patch.object(decisions, "comments", side_effect=lambda r, n: self.comments if n == 2 else [card]), \
+             patch.object(decisions, "run") as run, \
+             patch.object(decisions.decision_inbox, "find_inbox", return_value={"number": 8}), \
+             patch.object(decisions.decision_inbox, "ensure_inbox", return_value={"number": 8}), \
+             patch.object(decisions.decision_inbox, "_post", return_value=binding) as publish, \
+             patch.object(decisions.decision_inbox, "notify") as notify, \
+             patch.dict(os.environ, {"GH_REPO": self.repo, "FACTORY_ALLOWED_AUTHORS": '["kivarsha"]'}), \
+             patch.object(sys, "argv", ["decisions", "reconcile"]):
+            decisions.main()
+            publish.assert_called_once_with(f"repos/{self.repo}/issues/2/comments", body=binding["body"])
+            self.assertIn(":source:72:B -->", run.call_args_list[0].args[-1])
+            self.assertEqual(notify.call_args.args[2], [])
 
     def test_pristine_legacy_commands_migrate_and_new_inbox_answer_dispatches(self):
         plan = decisions.parse_comment(self.comments[0]["body"])
@@ -260,7 +322,7 @@ class DecisionTests(unittest.TestCase):
             self.assertFalse(decisions.parking_matches(self.repo, 5, [notice | {"user": {"id": 1}}], 42))
 
     def test_ack_is_idempotent_and_ambiguous_choice_asks_once(self):
-        choice = ("B", 101, "tada")
+        choice = ("B", 101, "hooray")
         previous = {"user": {"id": 41898282},
                     "body": "<!-- factory-reaction-ack:v1:42:101 -->"}
         with patch.object(decisions.subprocess, "run") as calls:

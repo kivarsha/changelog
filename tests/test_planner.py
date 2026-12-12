@@ -222,6 +222,15 @@ class InboxTests(unittest.TestCase):
                 inbox.ensure_inbox(self.repo)
             gh.assert_called_once()
 
+    def test_legacy_recovery_probe_is_read_only_even_if_no_inbox_exists(self):
+        for issues in ([], [self.box]):
+            with patch.object(inbox, "_gh", return_value=json.dumps([issues])) as gh:
+                self.assertEqual(inbox.find_inbox(self.repo), self.box if issues else None)
+                gh.assert_called_once_with("api", "--paginate", "--slurp",
+                                           "repos/example/test/issues?state=all&per_page=100")
+        self.assertIsNone(inbox.find_card(self.repo, 5, 10, [self.card | {"user": {"id": 8}}]))
+        self.assertEqual(inbox.find_card(self.repo, 5, 10, [self.card]), self.card)
+
     def ensure(self, source, cards):
         return inbox.ensure_card(self.repo, self.box, self.issue, self.plan, 10, [self.plan_comment, *source], cards)
 
@@ -271,6 +280,22 @@ class InboxTests(unittest.TestCase):
                 with self.subTest(entries=entries), self.assertRaises(ValueError):
                     self.ensure(entries, [])
             post.assert_not_called()
+
+    def test_interrupted_legacy_migration_recovers_only_a_post_card_reply(self):
+        legacy = self.comment(5, 12, inbox.legacy_command_body(self.plan, 10), age=0.5)
+        with patch.object(inbox, "_post", side_effect=[self.card, OSError("source link failed")]):
+            with self.assertRaises(OSError):
+                self.ensure([legacy], [])
+        for command in ("/hold", "/decide A"):
+            reply = self.comment(5, 16, command) | {"user": {"login": "kivarsha"}}
+            new_link = self.comment(5, 17, self.link["body"])
+            with self.subTest(command=command), patch.object(inbox, "_post", return_value=new_link) as post:
+                self.assertEqual(self.ensure([legacy, reply], [self.card]), self.card)
+                post.assert_called_once_with("repos/example/test/issues/5/comments", body=self.link["body"])
+        early = self.comment(5, 13, "/approve", age=0.25) | {"user": {"login": "kivarsha"}}
+        with patch.object(inbox, "_post") as post, self.assertRaises(ValueError):
+            self.ensure([legacy, early], [self.card])
+        post.assert_not_called()
 
     def test_single_delayed_batch_and_immediate_urgent_notice(self):
         other = self.issue | {"number": 6}

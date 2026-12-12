@@ -6,7 +6,7 @@ from datetime import datetime
 REACTIONS = {
     "+1": "recommendation",
     "rocket": "A",
-    "tada": "B",
+    "hooray": "B",
     "heart": "C",
     "-1": "hold",
     "confused": "question",

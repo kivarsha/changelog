@@ -148,6 +148,45 @@ jobs:
                   return "invalid"
               return None
 
+          def legacy_only(number, plan_id, marker, entries):
+              # Publication can stop after writing the card but before binding it on the source.
+              if any(bot(c) and f"<!-- factory-answer:v1:{plan_id}:" in c["body"] for c in entries):
+                  return False
+              inbox_marker = "<!-- factory-decisions-inbox:v1 -->"
+              candidates = [i for i in pages(f"{issues}?state=all&per_page=100") if "pull_request" not in i and bot(i)
+                            and (i["title"] == "Decisions" or i["body"] == inbox_marker)]
+              if not candidates:
+                  return True
+              if len(candidates) != 1:
+                  return False
+              inbox = candidates[0]
+              if inbox["state"] != "open" or inbox["title"] != "Decisions" or inbox["body"] != inbox_marker:
+                  return False
+              inbox_number = inbox["number"]
+              if type(inbox_number) is not int or inbox_number <= 0 or inbox_number == number:
+                  return False
+              url = f"https://github.com/{repo}/issues/{number}#issuecomment-{plan_id}"
+              return not any(bot(c) and (marker in c["body"] or url in c["body"]
+                                         or f"<!-- factory-inbox-status:v1:{plan_id}:" in c["body"])
+                             for c in comments(inbox_number))
+
+          def paused(number, plan_id, card_id, inbox_entries, when):
+              # Status precedes the controller's restore PATCH. A withdrawn hold must not revive an older answer.
+              messages = {"hold": "You put this decision on hold.", "question": "What would you like to know?",
+                          "invalid": "That choice isn't one of the options.",
+                          "reject": "You rejected this plan. No assignment will start from this decision.",
+                          "ambiguous": "Two answers arrived together. Leave only your choice. If the card reopened, send it again."}
+              prefix = f"\n\n<!-- factory-inbox-status:v1:{plan_id}:{card_id}:"
+              for c in inbox_entries:
+                  if not bot(c) or not immutable(c):
+                      continue
+                  match = re.search(re.escape(prefix) + r"(\w+):(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)\+00:00 -->\Z", c["body"])
+                  if match and match[1] in messages and c["body"] == f"#{number}: {messages[match[1]]}{match[0]}":
+                      stamp = match[2] + "Z"
+                      if stamp > when or (stamp == when and match[1] != "ambiguous"):
+                          return True
+              return False
+
           def decision(number, entries, plan_comment, plan, labels):
               plan_id = identifier(plan_comment)
               if not isinstance(plan["options"], list) or not 1 <= len(plan["options"]) <= 3:
@@ -216,7 +255,8 @@ jobs:
                       return None
                   read_reactions = True
               else:
-                  if not briefs or not labels & {"needs:decision", "decision:made"}:
+                  if (not briefs or not labels & {"needs:decision", "decision:made"}
+                          or not legacy_only(number, plan_id, marker, entries)):
                       return None
                   card = briefs[0]
                   read_reactions = card["body"].removesuffix("\n") == reaction_brief
@@ -232,7 +272,7 @@ jobs:
                       if choice:
                           events.add((timestamp(c), kind, identifier(c), choice))
               if read_reactions:
-                  mapping = {"+1": "recommendation", "rocket": "A", "tada": "B", "heart": "C",
+                  mapping = {"+1": "recommendation", "rocket": "A", "hooray": "B", "heart": "C",
                              "-1": "hold", "confused": "question"}
                   for r in pages(f"{issues}/comments/{identifier(card)}/reactions?per_page=100"):
                       event_id, when, content, login = identifier(r), timestamp(r), r["content"], r["user"]["login"]
@@ -263,18 +303,21 @@ jobs:
               if letter not in list("ABC"[:len(plan["options"])]):
                   return None
               if links:
-                  if collapsed.groups() != (letter, when[:10]):
+                  if collapsed.groups() != (letter, when[:10]) or paused(number, plan_id, card_id, inbox_entries, when):
                       return None
                   prefix = f"<!-- factory-answer:v1:{plan_id}:{card_id}:"
                   receipt = f"{prefix}{kind}:{event_id}:{letter} -->"
                   receipts = [c for c in entries if bot(c) and prefix in c["body"]]
-                  pattern = (r"Recorded your choice: ([ABC]) \(\d{4}-\d\d-\d\d\)\.\n\n" + re.escape(prefix)
+                  pattern = (r"Recorded your choice: ([ABC]) \((\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)\)\.\n\n" + re.escape(prefix)
                              + r"(?:reaction|source|inbox):[1-9]\d*:\1 -->")
-                  if not receipts or not all(immutable(c) and re.fullmatch(pattern, c["body"]) for c in receipts):
-                      return None
-                  last = max(receipts, key=lambda c: (timestamp(c), identifier(c)))
-                  if (not immutable(last) or timestamp(last) < when or
-                          last["body"] != f"Recorded your choice: {letter} ({when[:10]}).\n\n{receipt}"):
+                  previous, last_body = "", None
+                  for record in sorted(receipts, key=lambda c: (timestamp(c), identifier(c))):
+                      match = re.fullmatch(pattern, record["body"])
+                      if (not match or not immutable(record) or match[2] > timestamp(record)
+                              or match[2] <= previous):
+                          return None
+                      previous, last_body = match[2], record["body"]
+                  if previous != when or last_body != f"Recorded your choice: {letter} ({when}).\n\n{receipt}":
                       return None
               elif kind == "reaction":
                   ack = f"<!-- factory-reaction-ack:v1:{plan_id}:{event_id} -->"

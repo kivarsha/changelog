@@ -14,11 +14,11 @@ class DecisionReactionTests(unittest.TestCase):
     def test_latest_owner_reaction_wins(self):
         reactions = [
             self.reaction("rocket", "2026-01-02T00:00:00Z"),
-            self.reaction("tada", "2026-01-03T00:00:00Z", reaction_id=2),
+            self.reaction("hooray", "2026-01-03T00:00:00Z", reaction_id=2),
             self.reaction("-1", "2026-01-04T00:00:00Z", user="outsider"),
             self.reaction("eyes", "2026-01-05T00:00:00Z"),
         ]
-        self.assertEqual(select(reactions, self.brief_time, 2), ("B", 2, "tada"))
+        self.assertEqual(select(reactions, self.brief_time, 2), ("B", 2, "hooray"))
 
     def test_recommendation_hold_question_and_invalid_option(self):
         for content, expected in (("+1", "recommendation"), ("-1", "hold"),
@@ -29,7 +29,7 @@ class DecisionReactionTests(unittest.TestCase):
 
     def test_same_timestamp_is_ambiguous(self):
         first = self.reaction("rocket", "2026-01-02T00:00:00Z")
-        second = self.reaction("tada", "2026-01-02T00:00:00Z", reaction_id=2)
+        second = self.reaction("hooray", "2026-01-02T00:00:00Z", reaction_id=2)
         self.assertEqual(select([first, second], self.brief_time, 2)[0], "ambiguous")
 
     def test_old_or_malformed_reactions_never_authorize(self):
