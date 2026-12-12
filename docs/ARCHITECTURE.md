@@ -52,16 +52,17 @@ consequential options, not routine PRs. One-way doors need cross-family
 council when verified tooling supports it.
 
 Walking skeleton aims: plan, implement, test, merge, produce unsigned
-simulator build. Native auto-merge uses workflow token + strict CI ruleset.
+simulator build. Native auto-merge uses the factory App and the strict CI
+ruleset. The watchdog uses the same App to update one armed, behind PR per run.
 Live synthetic routine idea and synthetic decision idea each got planner
 comment; latter also got brief. Inference token excluded from gh-aw agent
 container. Assignment stays disabled while its token is a canary → full
 idea-to-merged-build loop and phone-push delivery not yet verified.
 Simulator artifact is not signed device build or TestFlight release.
-The merge controller skips same-repository Copilot PRs marked `Blocked:`.
-Unless halted, it parks the linked open issue for manual review and closes
-the draft without merging. Missing or ambiguous links do not change issues.
-Merges made with workflow token may not trigger push workflow, so six-hour
+The merger closes blocked Copilot drafts unless halted. It uses the workflow
+token to park and comment on the single linked open issue in this repository,
+without expanding the factory App's permissions.
+Merges made with the fallback workflow token may not trigger push workflows, so the six-hour
 sweep builds latest unbuilt `main` revision. Intermediate merges can batch
 into that artifact.
 
