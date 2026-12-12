@@ -185,12 +185,15 @@ class WorkflowInvariantsTest < Minitest::Test
                 permission-pull-requests: write
                 permission-workflows: write
     YAML
-    return text unless job == "enable"
+    if job == "update_behind"
+      action = text.lines.drop_while { |line| !line.include?("- uses:") }.join
+      return text + action.sub("id: app-token", "id: app-token-retry\n        if: steps.app-token.outputs.token == ''")
+    end
 
     text + "          permission-checks: read\n          permission-statuses: read\n"
   end
 
-  def write_check(text, workflow = "factory-auto-merge", trusted = %w[factory factory-write])
+  def write_check(text, workflow = "factory-auto-merge", trusted = %w[factory factory-write factory-assign])
     FactoryWorkflowInvariants.validate(".github/workflows/#{workflow}.yml", text, nil, trusted)
   end
 
@@ -247,6 +250,42 @@ class WorkflowInvariantsTest < Minitest::Test
     refute_empty check(job.sub("environment: factory", "environment: FACTORY-WRITE"))
   end
 
+  def test_assignment_token_cannot_move_to_other_verified_jobs_or_environments
+    job = BASE.sub("runs-on: ubuntu-latest", "environment: factory\n    runs-on: ubuntu-latest")
+    %w[secrets.gh_aw_agent_token secrets['GH_AW_AGENT_TOKEN']].each do |expression|
+      refute_empty check(job.sub("steps:", "env:\n      TOKEN: ${{ #{expression} }}\n    steps:"), ["factory"])
+    end
+    refute_empty check(job.sub("environment: factory", "environment: FACTORY-ASSIGN"), ["FACTORY-ASSIGN"])
+  end
+
+  def test_assignment_job_requires_reviewed_inline_body_and_environment
+    path = ".github/workflows/factory-assign.yml"
+    text = File.read(File.join(__dir__, "..", path))
+    assert_empty write_check(text, "factory-assign")
+    refute_empty write_check(text, "factory-assign", ["factory"])
+    refute_empty write_check(text, "other")
+    refute_empty write_check(text.sub("environment: factory-assign", "environment: factory"), "factory-assign")
+    refute_empty write_check(text.sub("GH_TOKEN: ${{ secrets.GH_AW_AGENT_TOKEN }}", "EXTRA: ${{ secrets.GH_AW_AGENT_TOKEN }}"), "factory-assign")
+    refute_empty write_check("defaults:\n  run:\n    shell: sh\n" + text, "factory-assign")
+  end
+
+  def test_update_job_allows_only_one_conditional_retry_and_read_only_workflow_token
+    text = write_workflow("update_behind")
+    assert_empty write_check(text, "factory-watchdog")
+    refute_empty write_check(text.sub("id: app-token-retry", "id: app-token"), "factory-watchdog")
+    refute_empty write_check(text.sub("if: steps.app-token.outputs.token == ''", "if: always()"), "factory-watchdog")
+    refute_empty write_check(text.sub("environment: factory-write", "environment: factory-write\n    permissions: {contents: write}"), "factory-watchdog")
+  end
+
+  def test_branch_update_never_falls_back_to_workflow_token
+    path = File.join(__dir__, "..", ".github", "workflows", "factory-watchdog.yml")
+    job = FactoryWorkflowInvariants.parse(File.read(path)).fetch("jobs").fetch("update_behind")
+    update = job.fetch("steps").select { |step| step.fetch("run", "").include?("--update-behind") }
+    assert_equal 1, update.size
+    assert_equal "steps.app-token.outputs.token != '' || steps.app-token-retry.outputs.token != ''", update.first.fetch("if")
+    assert_equal "${{ steps.app-token.outputs.token || steps.app-token-retry.outputs.token }}", update.first.fetch("env").fetch("GH_TOKEN")
+  end
+
   def test_check_key_is_limited_to_the_protected_publisher_token_step
     path = ".github/workflows/factory-trusted-checks.yml"
     text = File.read(File.join(__dir__, "..", path))
@@ -300,6 +339,7 @@ class WorkflowInvariantsTest < Minitest::Test
     refute FactoryWorkflowInvariants.control_plane?(["App/FactoryView.swift"])
     assert FactoryWorkflowInvariants.control_plane?(["tests/test_command_acks.py"])
     assert FactoryWorkflowInvariants.control_plane?(["tests/test_watchdog.py"])
+    assert FactoryWorkflowInvariants.control_plane?(["tests/test_watchdog_nudge.py"])
     assert FactoryWorkflowInvariants.control_plane?(["tests/test_metrics.py"])
     assert FactoryWorkflowInvariants.control_plane?(["tests/test_retro.py"])
     assert FactoryWorkflowInvariants.control_plane?(["scripts/check.sh"])
