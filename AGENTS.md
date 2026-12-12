@@ -30,14 +30,16 @@ GitHub manages `copilot/*` and `dependabot/*` prefixes.
 
 Everything here public; never include personal details.
 Synthetic data only. Keep Core independent of UI and backend frameworks.
-Test relevant behavior, run applicable checks, update product, architecture,
-decision docs when affected. Never claim unrun checks passed. Never publish
-personal information, secrets or private fixtures.
+Test affected behavior. Run applicable checks. Update product, architecture,
+and decision docs when affected. Never claim unrun checks passed. Never
+publish personal information, secrets or private fixtures.
 
-Accepted ADRs binding. Change conflicts with one → stop, file issue labeled
-`needs:decision`. Code and docs disagree → code wins for current behavior;
-flag discrepancy, correct docs. Record consequential decisions in existing
-minimal ADR format.
+Docs touched → caveman full + update stale statements.
+Owner-facing prose uses `humanizer`.
+
+Accepted ADRs bind. Conflict? Stop. File issue labeled `needs:decision`.
+Code defines current behavior. Flag discrepancies. Fix docs.
+Record consequential decisions in existing minimal ADR format.
 
 ## Factory controls
 
@@ -46,15 +48,13 @@ guard may set it on a verified privacy hit. Ping @kivarsha privately on that
 path. Report only `privacy check failed`; never quote the match. Leave existing
 halts for owner review.
 
-Blocked Copilot work: keep the PR draft, prefix its title with `Blocked:`,
-and state the blocker in its body. Keep one linked issue in this repository.
-Do not commit placeholder changes. The controller closes the draft and
-parks the linked open issue for manual review. This status notice has no
-automatic resume condition.
+Blocked Copilot work: keep PR draft. Prefix title with `Blocked:`.
+State blocker in body. Keep one linked issue in this repository.
+Do not commit placeholder changes. Controller closes draft and parks
+linked open issue for manual review. No automatic resume condition.
 
-To defer an open issue, the factory bot adds `factory:parked` to that issue
-(create the repository label if missing).
-For automatic resume, post one unedited bot comment after labeling:
+Defer open issue: factory bot adds `factory:parked`. Create label if missing.
+Auto-resume: post one unedited bot comment after labeling:
 
 ```text
 Parked: The implementation depends on the storage decision.
@@ -62,13 +62,13 @@ Resume when: issue #123 is completed.
 <!-- factory-parked:v1:456 -->
 ```
 
-Replace `456` with the ID of this issue's `factory:parked` **label event**.
-Give the real reason and one condition. Use `issue #N is completed` for a
-same-repository dependency or `the owner answers plan comment N` for this
-issue's decision. `N` in the latter is the plan comment ID, not the issue number.
-The daily watchdog verifies the condition. A valid owner answer can clear a
-matching park immediately. Missing or ambiguous evidence leaves the issue
-parked. Unparking grants no assignment authority.
+Replace `456` with this issue's `factory:parked` **label event** ID.
+Give real reason and one condition. Same-repo dependency: `issue #N is completed`.
+Decision on this issue: `the owner answers plan comment N`.
+Use plan comment ID, not issue number, for that decision.
+Daily watchdog verifies condition. Valid owner answer can clear matching
+park immediately. Missing or ambiguous evidence leaves issue parked.
+Unparking grants no assignment authority.
 
 ## Routing
 
@@ -77,10 +77,13 @@ Show, don't tell. Lead with evidence or the question. No recap.
 Style:
 - Non-owner text (plan comments, PR bodies, commits, code comments, docs,
   agent messages): `caveman` full. Commits: `caveman-commit`.
-- Owner-facing text (briefs, @mentions, digest, owner-action issues,
-  guardrail summaries, TestFlight notes, app UI copy): `humanizer`.
+- Owner-facing text (README, setup, briefs, @mentions, digest, owner-action
+  issues, guardrail summaries, TestFlight notes, app UI copy): `humanizer`.
 - Never compress: code, commands, paths, numbers, errors, security/legal
   wording. Never humanize factory markers, JSON, `/decide` commands.
+
+README status: weekly retro batches updates. Outside that batch, edit README
+only when changing setup or usage instructions it contains.
 
 | Task | Skill |
 |---|---|

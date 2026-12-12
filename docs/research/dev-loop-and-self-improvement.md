@@ -1,14 +1,34 @@
 # Dev loop and self-improving factory
 
-Status: research, 2026-12-11. Not decision. Each adopt-now item ships as own
-PR through normal gates. Data: 118 runs, 216 jobs, PRs #1–#8, issues
-#4–#5, all from 2026-12-11. Small sample: first baseline only.
+Status: research, 2026-12-11. Not a decision. Proposed changes go through
+normal PR gates. Baseline only: 118 runs, 216 jobs, PRs #1–#8, issues
+#4–#5, all from 2026-12-11.
 
-## TL;DR
+## Merged since baseline
+
+- `CI` keeps branch checks. `CI iOS` runs on PRs and pushes to `main`.
+  Copilot setup checks use path filters. `CI iOS` selects an available
+  simulator; the pinned tuple and zero-test check below remain proposals.
+- `scripts/check.sh` exists for local checks; CI has separate steps.
+  `.github/workflows/codeql-swift-shadow.yml` exists. Default CodeQL
+  switchover unverified.
+- `.github/factory/models.yml` pins high `gpt-6.2-astra` and mid
+  `gpt-6.2-sol`. Planner and threat detection pins match the role map.
+  Assignment reads that map, including its Dependabot pin.
+- [ADR 0010](../decisions/0010-control-plane.md) tracks live merge evidence
+  and unverified enforcement. [ADR 0011](../decisions/0011-iterative-factory.md)
+  tracks the idea-to-merge loop.
+- [#36](https://github.com/kivarsha/changelog/issues/36) shipped a
+  deterministic retro, not gh-aw. `.github/workflows/factory-retro.yml`
+  records daily metrics and publishes a Monday digest. `scripts/factory/retro.py`
+  proposes speed-only fixes with `factory:improve`, at most 3 in 7 days and
+  3 open. Owner submits ideas. Live scheduled publication unverified here.
+
+## Baseline findings
 
 - Loop blocker found: 13 of 13 `pull_request_target` runs ended
-  `startup_failure` → auto-merge, Dependabot triage never started. #9
-  moved both to `workflow_run` and schedule; live arming not yet observed.
+  `startup_failure`. Auto-merge and Dependabot triage never started.
+  #9 moved both to `workflow_run` and schedule. Baseline did not verify arming.
 - Critical path `ci-ios`, median 364 s. Build 34–57 s, test 0.005 s, wait
   before first test 180–322 s (8 runs). Xcode 27.1 picked iOS 27.2 runtime.
 - 13 of 22 branch SHAs ran `ci-ios` twice (`push` and `pull_request`): 72.5
@@ -19,8 +39,8 @@ PR through normal gates. Data: 118 runs, 216 jobs, PRs #1–#8, issues
 - Planner: 7 min idea to plan, 5.8 AIC avg per run, model `gpt-6.2-sol` (mid
   tier). Threat detection ran `claude-haiku-5.5`, which owner rules out.
 - Caching, sharding, mise, flaky SaaS: skip; gain under 40 s or no data.
-- Closed loop: numeric metrics now, weekly gh-aw retro later. Retro proposes
-  at most 3 fixes; owner files each. Rigor changes become briefs.
+- Original loop proposal: daily numeric metrics, then weekly gh-aw retro.
+  At most 3 proposals; owner files each. Rigor changes become briefs.
 
 ## Evidence
 
@@ -52,8 +72,8 @@ standard runners bill $0. AIC = GitHub AI Credits, $0.01 each.
 
 | Candidate | License, maintenance | Gain from data | Verdict |
 |---|---|---|---|
-| Move `ci-ios` to own workflow on `pull_request` and `main` | built in | 72.5 macOS min today | now |
-| Setup-steps path filter | GitHub docs pattern | 26 runs today | now |
+| Move `ci-ios` to own workflow on `pull_request` and `main` | built in | 72.5 macOS min at baseline | now |
+| Setup-steps path filter | GitHub docs pattern | 26 baseline runs | now |
 | Pinned Xcode/runtime/device, timed boot | Apple tools | target 180–322 s wait | now, measured |
 | xcbeautify `--renderer github-actions` | MIT; 3.2.1 preinstalled | 868-line log to annotations | now |
 | xcresult summary, zero-test fail | Apple `xcresulttool` | failures on checks page | now |
@@ -71,15 +91,15 @@ standard runners bill $0. AIC = GitHub AI Credits, $0.01 each.
 | agentics `ci-doctor`, `ci-coach`, `q`; agentic-ops audit | MIT | open PRs, broad tools | later |
 | DevLake; Four Keys | Apache-2.0; archived | needs DB and Grafana | skip |
 
-## Adopt now
+## Original adopt-now proposals
 
-Snippets pass `actionlint` 1.7.12 (with shellcheck) and `zizmor` 1.33.1;
-gh-aw snippets compile with v1.4.8. macOS steps not yet run.
+Baseline snippets passed `actionlint` 1.7.12 (with shellcheck) and `zizmor`
+1.33.1. gh-aw snippets compiled with v1.4.8. macOS steps were not run.
 
 1. Move job `ci-ios` unchanged into `.github/workflows/ci-ios.yml`; point
    `REQUIRED_JOBS` in `scripts/factory/workflow-invariants.rb` at it. Branch
    pushes keep `ci-preflight` and `ci-core`. No `ci-ios` check exists until
-   PR run → required check stays pending. Rejected: job-level `if` posts
+   PR run. Required check stays pending. Rejected: job-level `if` posts
    skipped `ci-ios`, counts as passing, while #9 arms auto-merge once `CI`
    succeeds. Canary Copilot draft PR, Dependabot PR and branch update.
 
@@ -165,7 +185,7 @@ safe-outputs:
         with: {upload: never}
 ```
 
-## Model tiers
+## Model tier proposal
 
 Owner rule: two tiers; no Haiku, flash or other low tier. Business includes
 all models below. Price per 1M tokens, input/output.
@@ -182,13 +202,13 @@ all models below. Price per 1M tokens, input/output.
 | Cross-family reviewer, council | gh-aw `model:` | high, high |
 | Implementer, sensitive or high-risk plan | assign API `agent_assignment.model` | high, high |
 | Implementer, routine | same | mid, mid |
-| Dependabot major review | same; sends `""` today | mid, mid |
+| Dependabot major review | same; sent `""` at baseline | mid, mid |
 | Retro, digests | gh-aw `model:` | mid, mid |
 | Triage, reminders | deterministic scripts | none; mid if a model is added |
 
 Verified knobs: gh-aw aliases with `?effort=`; assign API `model` (empty
-means auto); custom agent `model:`. No API effort field. Unpinned defaults
-can pick excluded models → pin every role.
+means auto); custom agent `model:`. No API effort field. Pin every role:
+unpinned defaults can pick excluded models.
 
 Single source, `.github/factory/models.yml`. Invariant test fails when gh-aw
 `model:` differs. `factory-assign.yml` reads it from `main`. Verify API IDs
@@ -211,7 +231,7 @@ re-assigning at high with `base_branch` = stuck PR branch; canary first.
 Retro reports AIC, red rounds, Blockers and reverts per tier. May move roles
 between tiers when quality holds over 5 changes. Lowering floor is a brief.
 
-## Metrics schema
+## Proposed metrics schema
 
 Deterministic `scripts/factory/metrics.py`, GitHub API only, no model. Runs
 daily: planner AIC artifacts last one day. Appends numeric record to one
@@ -244,11 +264,23 @@ with `GH_REPO` and a read-only GitHub token. The CLI defaults to the last
 seven complete UTC days. Output includes cohort and sample counts. Missing
 samples are not zero; do not average daily percentiles.
 
-## Retro agent spec
+## Weekly retro checklist
 
-`.github/workflows/factory-retro.md`, gh-aw primitives only; agentics imports
-open PRs with wider tools. Compiles with v1.4.8; its lock needs CI's
-planner-lock `actionlint` flags and compile-and-diff check.
+- [ ] Flag doc drift: check agent docs for caveman full. Compare claims,
+      including README status, with merged code and workflows.
+- [ ] Review README **Built / In progress / Next** against merged state and
+      open issues. Link in-progress issues. Batch status updates in one
+      weekly PR when needed. Use `humanizer`.
+
+Outside the weekly status batch, touch `README.md` only when a PR changes
+setup or usage instructions it contains.
+
+## Original retro agent proposal
+
+Proposed `.github/workflows/factory-retro.md`, not merged. Use gh-aw
+primitives only; agentics imports open PRs with wider tools. Example
+compiled with v1.4.8. Its lock would need CI's planner-lock `actionlint`
+flags and compile-and-diff check.
 
 ```yaml
 on:
@@ -281,14 +313,14 @@ safe-outputs:
   add-comment: {target: "${{ vars.FACTORY_CONTROLS_ISSUE }}", max: 1}
 ```
 
-When quota spent, metrics step writes `noop`, no model runs. Prompt: read
+Quota spent: metrics step writes `noop`. No model runs. Prompt: read
 numbers only; rank top 1–3 bottlenecks by hours or AIC per merged change;
 state metric, baseline, target, window and class (`speed-only` or
 `rigor-change`); flag regressions.
 
-Promotion: each retro issue carries prefilled `idea.yml` link. Owner reviews
-and submits → planner and assign author, actor and input-hash checks apply
-unchanged. Bot authors stay off allowlist.
+Promotion: retro issue links prefilled `idea.yml`. Owner reviews and submits.
+Planner and assignment keep author, actor and input-hash checks. Bot authors
+stay off allowlist.
 
 Example owner comment, synthetic numbers:
 
@@ -316,9 +348,9 @@ Example owner comment, synthetic numbers:
 - Isolation: no GitHub tool, shell, network or write token; numeric input;
   threat detection on.
 
-## Rollout
+## Original rollout
 
-Now:
+First:
 
 1. Watch the first #9 auto-merge arming on a synthetic PR.
 2. Items 1–5, one PR each; item 3 needs 5 runs.

@@ -3,11 +3,11 @@
 Status: Accepted; updated by owner decision
 
 ## Context
-Automated changes to factory enforcement need independent safeguards.
+Factory enforcement changes need independent safeguards.
 
 ## Decision
 Control-plane changes auto-merge under the same required checks as other PRs.
-The next hardening iteration adds an approved narrow-scope plan, trusted
+Iteration 2 adds an approved narrow-scope plan, trusted
 privacy and workflow-invariant checks, and an App-issued cross-family review
 that blocks on Blocker findings. After two unsuccessful review rounds, the
 factory escalates a decision. A guardrail change is summarized to the owner
@@ -38,7 +38,21 @@ continues to use the Actions token.
 
 ## Consequences
 Owner accepts residual risk: agent could weaken in-repo guard for future
-PRs. Compensating controls intended for iteration 2, not yet enforced.
-Iteration 1 relies on strict CI; accepted, time-boxed gap. Trigger migration
+PRs. Iteration 1 relied on strict CI; accepted, time-boxed gap. Trigger migration
 avoids public-repository `pull_request_target` startup failure; artifact and
 API data remain untrusted, privileged jobs must not execute either.
+
+## Rollout
+
+- [#47](https://github.com/kivarsha/changelog/pull/47) merged trusted check
+  workflows and merge checks for the exact PR, base and head.
+  No live publication: the separate checks App was not registered.
+  Owner approved advisory checks from the merge App as an interim tradeoff
+  on 2026-12-12 ([#88](https://github.com/kivarsha/changelog/issues/88)).
+  Interim change not merged. Do not pin these checks while issuer and
+  writer share an identity. Separate issuer and pinning pending
+  ([#89](https://github.com/kivarsha/changelog/issues/89)). Keep the
+  residual-risk record until enforcement is verified.
+- [#63](https://github.com/kivarsha/changelog/issues/63#issuecomment-7648078277)
+  verified an App-armed merge triggered `push` workflows on `main`.
+  Owner set `FACTORY_APP_MERGE_VERIFIED=true`. Legacy arming migration enabled.

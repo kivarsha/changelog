@@ -21,5 +21,5 @@ Bump procedure:
 4. Open a guardrail-change PR; fill the template section.
 
 ## Consequences
-Skill updates are manual and reviewed. Extra skills beyond the cap need a new
-decision. Skill text loads only on trigger; descriptions always load.
+Review manual skill updates. Exceeding cap needs a new decision. Skill text
+loads only on trigger; descriptions always load.

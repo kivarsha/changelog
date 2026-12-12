@@ -129,6 +129,13 @@ def digest(repo, links, expiry, today, guardrails=None):
     if links:
         lines.append("Review the proposed fixes and submit the ideas you want planned: " +
                      ", ".join(f"#{n}" for n in sorted(links)) + ".")
+    lines.append(
+        "Weekly documentation review:\n"
+        "- [ ] Check agent docs for `caveman` full style. Compare claims in the docs "
+        "and README with merged code and workflows. Fix any drift.\n"
+        "- [ ] Review README’s Built / In progress / Next list against merged work and "
+        "open issues. Link issues in progress and batch any updates in one PR. Use `humanizer`."
+    )
     if expiry <= today:
         lines.append(f"The recorded assignment token expiry was {expiry}. Replace the token privately "
                      "and update the expiry date.")

@@ -3,8 +3,8 @@
 Status: Accepted
 
 ## Context
-Individual briefs can flood the owner. Factory-internal changes do not
-necessarily affect end-user data or app-user authentication.
+Individual briefs can flood owner. Factory-only changes may not affect
+end-user data or app-user authentication.
 
 ## Decision
 Keep the high-risk and checked-sensitive-area decision guards until
@@ -19,3 +19,7 @@ commands. Link the inbox in the digest.
 ## Consequences
 Each answer must remain bound to its source issue and be revalidated before
 assignment. Batching must not bypass a required decision.
+
+[#51](https://github.com/kivarsha/changelog/pull/51) merged the inbox,
+reaction polling and source commands. Phone push unverified. Weekly retro
+links `needs:decision` filters, not the pinned inbox. Inbox link pending.

@@ -15,7 +15,7 @@ to trusted jobs that never execute PR code. Screen owner-authored inputs
 privately before publication and scan public outputs as defense in depth.
 
 ## Alternatives
-Isolated private staging and publication rejected for now. Revisit if agents
+Rejected isolated private staging and publication. Revisit if agents
 ever need private inputs.
 
 ## Consequences

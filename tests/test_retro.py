@@ -101,6 +101,10 @@ class RetroTests(unittest.TestCase):
         self.assertIn('<!-- factory-queue:v1 {"rechecks_per_merge": null} -->', comments[-1]["body"])
         self.assertIn("is%3Aopen+label%3Aneeds%3Adecision", comments[-1]["body"])
         self.assertIn("/pulls?q=is%3Aopen+label%3Aneeds%3Adecision", comments[-1]["body"])
+        self.assertIn("- [ ] Check agent docs for `caveman` full style.", comments[-1]["body"])
+        self.assertIn("docs and README with merged code and workflows", comments[-1]["body"])
+        self.assertIn("Built / In progress / Next list against merged work and open issues", comments[-1]["body"])
+        self.assertIn("batch any updates in one PR. Use `humanizer`.", comments[-1]["body"])
         self.assertNotIn("red_rounds", comments[-1]["body"])
 
     def test_invalid_expiry_never_echoed(self):

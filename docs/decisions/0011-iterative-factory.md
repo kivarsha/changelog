@@ -3,26 +3,32 @@
 Status: Accepted
 
 ## Context
-Factory needs working end-to-end loop before hardening, signing, shared
-storage.
+Prove factory loop before hardening, signing or shared storage.
 
 ## Decision
 First build a walking skeleton using synthetic inputs and no secrets
 reachable by agents. It plans an idea, assigns the coding agent, runs CI,
 merges an eligible green change and produces an unsigned simulator artifact.
-The repository is already public by owner decision. A minimal ruleset requires
-strict CI checks, but scope and privacy checks are deferred until the loop
-works; this iteration is not the final security boundary.
+Owner had already made repository public. The bootstrap ruleset required
+strict CI checks. Scope and privacy checks were deferred until the loop
+worked; this iteration was not the final security boundary.
 
 Next, complete the outstanding privacy and hardening checks and introduce the
 public ruleset. Use GitHub's strict checks and native auto-merge. The owner
 subsequently chose automatic control-plane merges with the compensating
-controls recorded in 0010; those controls are not yet enforced.
+controls recorded in [ADR 0010](0010-control-plane.md). See that ADR for
+rollout and live enforcement status.
 
 Signing and TestFlight follow public hardening; shared backend work follows
 that.
 
 ## Consequences
-Planner, agent assignment, merge, red-CI repair not yet verified end to end.
-Public design still has unresolved check-provenance, head-binding,
-grant-consumption risks described in threat model.
+[#55](https://github.com/kivarsha/changelog/issues/55) reached merged
+[#56](https://github.com/kivarsha/changelog/pull/56) through planning,
+assignment and auto-merge. Unsigned iPhone IPA workflow merged. First
+[`push` run](https://github.com/kivarsha/changelog/actions/runs/48977482288)
+failed building the IPA. Device artifact delivery and end-to-end red-CI
+repair unverified. TestFlight release remains a stub.
+
+Keep the [threat model](../THREAT-MODEL.md) release gate, including
+check-provenance, head-binding and grant-consumption risks.
