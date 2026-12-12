@@ -1,0 +1,91 @@
+name: Factory dashboard
+on:
+  # Completion is a refresh signal. Never fetch the triggering head or its artifacts.
+  workflow_run: # zizmor: ignore[dangerous-triggers]
+    workflows: [CI, CI iOS, Factory Planner, Enable native auto-merge]
+    types: [completed]
+  issues:
+    types: [opened, edited, closed, reopened, labeled, unlabeled, assigned, unassigned, transferred, deleted]
+  workflow_dispatch:
+  schedule:
+    - cron: '12,42 * * * *'
+
+permissions: {}
+concurrency:
+  group: factory-dashboard-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    environment: factory
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+      issues: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Build public snapshot
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FACTORY_ALLOWED_AUTHORS: ${{ vars.FACTORY_ALLOWED_AUTHORS || '["kivarsha"]' }}
+        run: |
+          rm -rf -- site
+          mkdir site
+          cp -- dashboard/index.html dashboard/dashboard.css dashboard/dashboard.js site/
+          python3 scripts/factory/dashboard.py > site/data.json
+      - name: Guard final snapshot
+        env:
+          FACTORY_PRIVACY_DENYLIST: ${{ secrets.FACTORY_PRIVACY_DENYLIST }}
+        run: |
+          python3 -I -c '
+          import json, os, re, sys
+          sys.path.append("scripts")
+          from factory.privacy import passes
+
+          def strings(node):
+              if isinstance(node, dict):
+                  for key, value in node.items():
+                      yield key
+                      yield from strings(value)
+              elif isinstance(node, list):
+                  for value in node:
+                      yield from strings(value)
+              elif isinstance(node, str):
+                  yield node
+
+          try:
+              raw = sys.stdin.read()
+              content = "\n".join((raw, *strings(json.loads(raw))))
+              token = re.search(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})", content)
+              safe = passes(content, os.environ["FACTORY_PRIVACY_DENYLIST"]) and not token
+          except (ValueError, KeyError, RecursionError):
+              safe = False
+          if not safe:
+              sys.exit("privacy check failed")
+          ' < site/data.json
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: site/
+
+  deploy:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

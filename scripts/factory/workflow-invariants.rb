@@ -13,6 +13,10 @@ module FactoryWorkflowInvariants
     ".github/workflows/factory-auto-merge.yml" => "enable",
     ".github/workflows/factory-watchdog.yml" => "update_behind"
   }.freeze
+  DASHBOARD = ".github/workflows/factory-dashboard.yml"
+  # Review both jobs together: Pages publishes the build's artifact. Workflow-level
+  # defaults, triggers, or an extra job could otherwise bypass the privacy step.
+  DASHBOARD_DIGEST = "da51c1c4741a666838e90d8977a1b9283972331b9b6797994465b9ecd2629315"
   # Review the entire inline job, including its inputs and entry conditions.
   ASSIGNMENT_JOBS = {
     [".github/workflows/factory-assign.yml", "assign"] => "430af51581a6129afd574745f62d3c39cbe99729da9aa6c90358cca0cf049f82",
@@ -226,6 +230,9 @@ module FactoryWorkflowInvariants
     check_keys(events, %w[pull_request pull_request_target workflow_run push]) if events.is_a?(Hash)
     raise ArgumentError, "ambiguous workflow events" if workflow.key?("on") && workflow.key?(true)
     errors = []
+    if path == DASHBOARD && Digest::SHA256.hexdigest(JSON.generate(sorted(workflow), ascii_only: true)) != DASHBOARD_DIGEST
+      errors << "#{path}: unreviewed dashboard build or deployment"
+    end
     errors << "#{path}: pull_request_target is forbidden" if target_event?(workflow)
     root_permissions = permissions(workflow["permissions"])
     errors << "#{path}: top-level permissions must be empty" unless root_permissions.empty?
@@ -266,6 +273,10 @@ module FactoryWorkflowInvariants
       errors << "#{path}: inherited reusable-workflow secrets are forbidden" if job["secrets"] == "inherit"
       environment = job["environment"]
       environment = environment["name"] if environment.is_a?(Hash)
+      pages_write = effective.any? { |scope, level| scope.casecmp?("pages") && level == LEVELS.fetch("write") }
+      if (pages_write || environment.to_s.casecmp?("github-pages")) && !(path == DASHBOARD && name == "deploy")
+        errors << "#{path}: Pages deployment is not allowlisted"
+      end
       errors << "#{path}: dynamic environment name is forbidden" if environment.to_s.include?("${{")
       write_job = WRITE_JOBS[path] == name
       digest = ASSIGNMENT_JOBS[[path, name]]
