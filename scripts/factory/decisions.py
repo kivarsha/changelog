@@ -16,6 +16,10 @@ from scripts.factory.watchdog import metric
 _BOT = 41898282
 
 
+class InvalidDecision(ValueError):
+    pass
+
+
 def timestamp(value):
     return datetime.fromisoformat(value.replace("Z", "+00:00"))
 
@@ -42,18 +46,18 @@ def state(comments):
     ]
     plans = [comment for comment in bot_comments if "Factory plan (v1)" in comment.get("body", "")]
     if len(plans) != 1 or not isinstance(plans[0].get("id"), int) or plans[0]["id"] <= 0:
-        raise ValueError("ambiguous decision")
+        raise InvalidDecision("ambiguous decision")
     marker = f'<!-- factory-decision:v2:{plans[0]["id"]} -->'
     reminder = f'<!-- factory-decision-reminder:v2:{plans[0]["id"]} -->'
     briefs = [comment for comment in bot_comments if marker in comment.get("body", "")]
     if len(briefs) != 1:
-        raise ValueError("ambiguous decision")
+        raise InvalidDecision("ambiguous decision")
     brief = briefs[0]
     if any(item.get("created_at") != item.get("updated_at") for item in (brief, plans[0])):
-        raise ValueError("edited decision")
+        raise InvalidDecision("edited decision")
     plan = parse_comment(plans[0]["body"])
     if not plan.decision_needed:
-        raise ValueError("not a decision")
+        raise InvalidDecision("not a decision")
     brief_time = timestamp(brief["created_at"])
     replies = {
         comment["body"].strip() for comment in comments
@@ -80,7 +84,16 @@ def comments(repo, issue):
     return api(f"repos/{repo}/issues/{issue}/comments?per_page=100", paginate=True)
 
 
-def update_labels(repo, number, labels, answered, issue_comments, plan_id):
+def live_labels(repo, number):
+    issue = api(f"repos/{repo}/issues/{number}")
+    labels = {label["name"] for label in issue["labels"]}
+    if (issue["state"] != "open" or "pull_request" in issue or "factory:halt" in labels
+            or not labels.intersection({"needs:decision", "decision:made"})):
+        return set()
+    return labels
+
+
+def update_labels(repo, number, labels, answered):
     path = f"repos/{repo}/issues/{number}/labels"
     wanted, unwanted = ("decision:made", "needs:decision") if answered else ("needs:decision", "decision:made")
     if wanted not in labels:
@@ -94,8 +107,36 @@ def update_labels(repo, number, labels, answered, issue_comments, plan_id):
     if unwanted in labels:
         subprocess.run(["gh", "api", "--method", "DELETE", f"{path}/{quote(unwanted, safe='')}"],
                        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-    if answered and "factory:parked" in labels and parking.decision_matches(repo, number, issue_comments, plan_id):
-        subprocess.run(["gh", "api", "--method", "DELETE", f"{path}/factory%3Aparked"],
+
+
+def read_decision(repo, number):
+    issue_comments = comments(repo, number)
+    labels = live_labels(repo, number)
+    if not labels:
+        return None
+    try:
+        decision = state(issue_comments)
+    except (InvalidDecision, InvalidPlan):
+        if "decision:made" in labels:
+            update_labels(repo, number, labels, False)
+        raise
+    return labels, issue_comments, decision
+
+
+def unpark_answered(repo, number, plan_id):
+    current = read_decision(repo, number)
+    if not current:
+        return
+    labels, issue_comments, (_, _, answered, _, _, current_plan) = current
+    if not answered:
+        update_labels(repo, number, labels, False)
+        return
+    required = {"factory:parked", "decision:made"}
+    if (current_plan == plan_id and required <= labels
+            and parking.decision_matches(repo, number, issue_comments, plan_id)
+            and required <= live_labels(repo, number)):
+        path = f"repos/{repo}/issues/{number}/labels/factory%3Aparked"
+        subprocess.run(["gh", "api", "--method", "DELETE", path],
                        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
 
 
@@ -115,9 +156,13 @@ def main():
                 labels = {label["name"] for label in issue["labels"]}
                 if "factory:halt" in labels or not labels.intersection({"needs:decision", "decision:made"}):
                     continue
-                issue_comments = comments(repo, number)
-                _, when, answered, reminded, conflicted, plan_id = state(issue_comments)
-                update_labels(repo, number, labels, answered, issue_comments, plan_id)
+                current = read_decision(repo, number)
+                if not current:
+                    continue
+                labels, _, (_, when, answered, reminded, conflicted, plan_id) = current
+                update_labels(repo, number, labels, answered)
+                if answered and "factory:parked" in labels:
+                    unpark_answered(repo, number, plan_id)
                 if not answered and not reminded and datetime.now(timezone.utc) >= when + timedelta(hours=48):
                     message = ("Conflicting replies need resolving; remove superseded replies."
                                if conflicted else
