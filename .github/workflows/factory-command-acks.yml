@@ -46,13 +46,18 @@ jobs:
             '.user.login == "kivarsha" and .issue_url == $url' <<<"$comment" >/dev/null
           command="$(jq -r '.body' <<<"$comment")"
           case "$command" in
-            /approve|/reject|/decide|/decide\ *) ;;
+            /approve|/approve\ *|/reject|/decide|/decide\ *) ;;
             *) exit 0 ;;
           esac
           gh api --method POST "repos/$GH_REPO/issues/comments/$COMMENT_ID/reactions" \
             -f content=eyes >/dev/null
           issue="$(gh api "repos/$GH_REPO/issues/$ISSUE_NUMBER")"
           pages="$(gh api --paginate --slurp "repos/$GH_REPO/issues/$ISSUE_NUMBER/comments?per_page=100")"
+          # Inbox reconciliation owns the answer and its plain-language receipt.
+          if jq -e '.user.id == 41898282 and .body == "<!-- factory-decisions-inbox:v1 -->"' <<<"$issue" >/dev/null ||
+             jq -e 'any(.[][]; .user.id == 41898282 and (.body | contains("<!-- factory-inbox:v1:")))' <<<"$pages" >/dev/null; then
+            exit 0
+          fi
           marker="<!-- factory-command-ack:v1:$COMMENT_ID -->"
           existing="$(jq --arg marker "$marker" \
             '[.[][] | select(.user.id == 41898282 and (.body | contains($marker)))] | length' <<<"$pages")"

@@ -14,6 +14,10 @@ WORKFLOW = Path(__file__).resolve().parents[1] / ".github/workflows/factory-assi
 FORM = ("### Problem\nSynthetic idea\n### Desired outcome\nSynthetic result\n"
         "### Acceptance criteria\nSynthetic test\n### Sensitive areas\n"
         "- [ ] Data or privacy\n- [ ] Money or billing\n- [ ] Authentication or authorization\n")
+LEGACY_COMMANDS = ("Which option? @kivarsha\n\nA. One\nB. Two\n\nRecommendation: One\n\n"
+                   "Reply `/decide A`, `/decide B`, `/decide C` or `/approve`.\n\n<!-- factory-decision:v2:42 -->")
+LEGACY_REACTIONS = ("Which option?\n\n🚀 A. One\n🎉 B. Two\n👎 Hold\n😕 Question\n\n👍 Recommendation: One @kivarsha\n\n"
+                    "React to answer. Comment if you need more.\n\n<!-- factory-decision:v2:42 -->")
 
 
 class AssignmentWorkflowTests(unittest.TestCase):
@@ -28,25 +32,43 @@ class AssignmentWorkflowTests(unittest.TestCase):
 
     def run_assignment(self, issue, comments, edited_at=None, missing_assignment=False,
                        sweep_failure=False, sweep_read_failure=False, expected_model="gpt-6.2-sol",
-                       missing_model=False, final_comments=None, final_issue=None,
+                       missing_model=False, reactions=None, invalid_reactions=False,
+                       inbox=None, cards=(), next_reactions=None, next_comments=None, next_issue=None,
+                       live_card=None, inboxes=None, retract_during_overlap=False,
                        queue=None, pulls=None, files=None, linked=None, passes=1,
                        expected_order=None, limit=3, major=False, other_comments=None):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
+            def at_issue(items, number):
+                return [{"issue_url": f"https://api.github.com/repos/kivarsha/changelog/issues/{number}"} | c
+                        for c in items]
             (root / "issue.json").write_text(json.dumps(issue))
-            (root / "comments.json").write_text(json.dumps([comments]))
-            if other_comments is not None:
-                (root / "other-comments.json").write_text(json.dumps([other_comments]))
-            if final_comments is not None:
-                (root / "final-comments.json").write_text(json.dumps([final_comments]))
-            if final_issue is not None:
-                (root / "final-issue.json").write_text(json.dumps(final_issue))
+            (root / "reactions.json").write_text(json.dumps([reactions or []]))
+            (root / "inbox.json").write_text(json.dumps(inbox))
+            (root / "cards.json").write_text(json.dumps([at_issue(cards, 77)]))
+            for item in at_issue(comments, 7) + at_issue(cards, 77):
+                if "id" in item:
+                    (root / f'live_{item["id"]}.json').write_text(json.dumps(item))
+            if live_card:
+                (root / f'live_{live_card["id"]}.json').write_text(json.dumps(at_issue([live_card], 77)[0]))
+            for name, changes in (("comments-7", next_comments), ("reactions", next_reactions)):
+                if changes is not None:
+                    (root / f"next_{name}.json").write_text(json.dumps([
+                        at_issue(changes, 7) if name == "comments-7" else changes]))
+            if next_issue is not None:
+                (root / "next_issue.json").write_text(json.dumps(next_issue))
             (root / "edits.json").write_text(json.dumps({"data": {"repository": {"issue": {"lastEditedAt": edited_at}}}}))
             if queue is None:
                 queue = [{"number": 7, "labels": [{"name": "plan:posted"}]}]
                 if sweep_failure or sweep_read_failure:
                     queue.append(queue[0] | {"number": 8})
-            (root / "queue.json").write_text(json.dumps([queue]))
+            queue = [{"user": issue["user"]} | item for item in queue]
+            for item in queue:
+                number = item["number"]
+                entries = other_comments if number == 8 and other_comments is not None else comments
+                (root / f"comments-{number}.json").write_text(json.dumps([at_issue(entries, number)]))
+            inbox_items = inboxes if inboxes is not None else ([inbox] if inbox else [])
+            (root / "queue.json").write_text(json.dumps([queue + inbox_items]))
             for pull in pulls or []:
                 (root / f"pull-{pull['number']}.json").write_text(json.dumps(pull))
             (root / "pulls.json").write_text(json.dumps([pulls or []]))
@@ -55,11 +77,11 @@ class AssignmentWorkflowTests(unittest.TestCase):
             (root / "linked.json").write_text(json.dumps({"data": {"repository": {"issue": linked}}}))
             mock = root / "gh"
             mock.write_text(
-                "#!/bin/sh\n"
+                "#!/bin/sh\nset -eu\n"
                 "read_fixture() {\n"
                 "  cat \"$FIXTURE_ROOT/$1.json\"\n"
-                "  if [ -f \"$FIXTURE_ROOT/final-$1.json\" ]; then "
-                "mv \"$FIXTURE_ROOT/final-$1.json\" \"$FIXTURE_ROOT/$1.json\"; fi\n"
+                "  if [ -f \"$FIXTURE_ROOT/next_$1.json\" ]; then "
+                "mv \"$FIXTURE_ROOT/next_$1.json\" \"$FIXTURE_ROOT/$1.json\"; fi\n"
                 "}\n"
                 "case \"$*\" in\n"
                 "  *--input*) number=${4%/assignees}; number=${number##*/}; "
@@ -72,13 +94,17 @@ class AssignmentWorkflowTests(unittest.TestCase):
                 "mv \"$FIXTURE_ROOT/next.json\" \"$FIXTURE_ROOT/queue.json\"; echo \"$response\" ;;\n"
                 "  *graphql*closedByPullRequestsReferences*) read_fixture linked ;;\n"
                 "  *graphql*) cat \"$FIXTURE_ROOT/edits.json\" ;;\n"
-                "  *issues/8/comments?*) if [ -f \"$FIXTURE_ROOT/other-comments.json\" ]; then "
-                "read_fixture other-comments; else read_fixture comments; fi ;;\n"
-                "  *comments?*) read_fixture comments ;;\n"
+                "  *issues/77/comments?*) cat \"$FIXTURE_ROOT/cards.json\" ;;\n"
+                "  *issues/77) cat \"$FIXTURE_ROOT/inbox.json\" ;;\n"
+                "  *reactions\\?*) read_fixture reactions ;;\n"
+                '  *issues/comments/*) cat "$FIXTURE_ROOT/live_${2##*/}.json" ;;\n'
+                "  *comments\\?*) number=${4%/comments*}; read_fixture \"comments-${number##*/}\" ;;\n"
                 "  *'issues?state=all'*) read_fixture queue ;;\n"
                 "  *'issues?state=open'*) read_fixture queue ;;\n"
                 "  *'pulls?state=open'*) read_fixture pulls ;;\n"
-                "  *'/files?'*) number=${4%/files*}; read_fixture \"files-${number##*/}\" ;;\n"
+                "  *'/files?'*) number=${4%/files*}; "
+                "if [ \"$RETRACT_DURING_OVERLAP\" = 1 ]; then echo '[[]]' > \"$FIXTURE_ROOT/reactions.json\"; fi; "
+                "read_fixture \"files-${number##*/}\" ;;\n"
                 "  *'/pulls/'*) read_fixture \"pull-${2##*/}\" ;;\n"
                 "  *issues/7*) if [ \"$READ_FAILURE\" = 1 ]; then exit 1; fi; read_fixture issue ;;\n"
                 "  *issues/8*|*issues/9*) read_fixture issue ;;\n"
@@ -89,20 +115,22 @@ class AssignmentWorkflowTests(unittest.TestCase):
             env = os.environ | {
                 "PATH": f"{root}:{os.environ['PATH']}", "FIXTURE_ROOT": str(root),
                 "GH_REPO": "kivarsha/changelog",
+                "TMPDIR": str(root),
                 "ASSIGN_LIMIT": str(limit), "ALLOWED_AUTHORS": '["kivarsha"]',
                 "IMPLEMENTER_MODEL": "" if missing_model else "gpt-6.2-sol",
                 "SENSITIVE_MODEL": "gpt-6.2-astra",
                 "DEPENDABOT_MODEL": "" if major and missing_model else "major-policy-model",
                 "READ_FAILURE": "1" if sweep_read_failure else "0",
+                "RETRACT_DURING_OVERLAP": "1" if retract_during_overlap else "0",
                 "ASSIGNMENT_RESPONSE": json.dumps({"assignees": [] if missing_assignment or sweep_failure else [
                     {"id": 198982749, "login": "copilot-swe-agent[bot]"}]}),
             }
             for _ in range(passes):
                 result = subprocess.run(["bash", "-c", self.script], env=env, capture_output=True, text=True)
-                if missing_assignment or sweep_failure or sweep_read_failure or missing_model:
+                if missing_assignment or sweep_failure or sweep_read_failure or missing_model or invalid_reactions:
                     self.assertNotEqual(result.returncode, 0)
                 else:
-                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             if sweep_failure:
                 expected_order = [7]
             if sweep_read_failure:
@@ -136,7 +164,7 @@ class AssignmentWorkflowTests(unittest.TestCase):
              "created_at": "2026-01-02T00:00:00Z", "updated_at": "2026-01-02T00:00:00Z"},
         ]
         if decision:
-            comments.append({"user": bot, "body": "<!-- factory-decision:v2:42 -->",
+            comments.append({"id": 44, "user": bot, "body": LEGACY_COMMANDS,
                              "created_at": "2026-01-02T00:00:00Z", "updated_at": "2026-01-02T00:00:00Z"})
         return issue, comments
 
@@ -185,6 +213,8 @@ class AssignmentWorkflowTests(unittest.TestCase):
                             files=files, limit=2, expected_order=[7])
         self.run_assignment(issue, comments, queue=queue, pulls=[active], files={10: ["README.md"]},
                             expected_order=[7])
+        self.run_assignment(issue, other_comments, next_comments=comments, queue=[self.queue_item(7)],
+                            pulls=[active], files=files, expected_order=[])
 
     def test_counts_one_slot_per_assignment_and_releases_closed_pr(self):
         issue, comments = self.fixture()
@@ -242,20 +272,26 @@ class AssignmentWorkflowTests(unittest.TestCase):
         self.assertFalse(self.run_assignment(issue, comments + [comments[0]]))
         bad_plan = json.loads(json.dumps(comments))
         bad_plan[0]["body"] = bad_plan[0]["body"].replace('"risk": "low"', '"risk": "high"')
+        made = issue | {"labels": issue["labels"] + [{"name": "decision:made"}]}
         self.assertFalse(self.run_assignment(issue, bad_plan))
+        self.assertFalse(self.run_assignment(made, bad_plan))
         sensitive = FORM.replace("[ ] Data", "[x] Data")
         comments[1]["body"] = ("<!-- factory-input:v2:" + hashlib.sha256(issue["title"].encode()).hexdigest()
                                + ":" + hashlib.sha256(sensitive.encode()).hexdigest() + " -->")
         self.assertFalse(self.run_assignment(issue | {"body": sensitive}, comments))
+        self.assertFalse(self.run_assignment(made | {"body": sensitive}, comments))
 
     def test_decision_needs_a_later_unedited_owner_reply(self):
         issue, comments = self.fixture(decision=True)
         self.assertFalse(self.run_assignment(issue, comments))
-        reply = {"user": {"login": "kivarsha"}, "body": "/decide B",
+        reply = {"id": 101, "user": {"login": "kivarsha"}, "body": "/decide B",
                  "created_at": "2026-01-03T00:00:00Z", "updated_at": "2026-01-03T00:00:00Z"}
         self.assertTrue(self.run_assignment(issue, comments + [reply], expected_model="gpt-6.2-astra"))
         self.assertFalse(self.run_assignment(issue, [comments[0] | {"id": 43}, *comments[1:], reply]))
         self.assertFalse(self.run_assignment(issue, comments + [reply, reply | {"body": "/decide A"}]))
+        self.assertFalse(self.run_assignment(issue, comments + [reply, reply | {"id": 102}]))
+        newer = reply | {"id": 103, "created_at": "2026-01-05T00:00:00Z", "updated_at": "2026-01-05T00:00:00Z"}
+        self.assertFalse(self.run_assignment(issue, comments + [reply, newer | {"body": "/approve"}]))
         self.assertTrue(self.run_assignment(issue, comments + [reply, reply], expected_model="gpt-6.2-astra"))
         self.assertFalse(self.run_assignment(issue, comments + [reply | {"body": "/decide C"}]))
         self.assertFalse(self.run_assignment(issue, comments + [reply | {"body": "Example:\n/decide B\nNot approval."}]))
@@ -265,17 +301,246 @@ class AssignmentWorkflowTests(unittest.TestCase):
         issue["labels"].append({"name": "decision:made"})
         self.assertFalse(self.run_assignment(issue, comments))
         self.assertTrue(self.run_assignment(issue, comments + [reply], expected_model="gpt-6.2-astra"))
-        rejection = reply | {"body": " \t/reject\r\n\x1c"}
+        rejection = reply | {"body": " \t/reject\r\n\x1c", "user": {"login": "KIVARSHA"}}
         self.assertFalse(self.run_assignment(issue, comments + [rejection]))
         self.assertFalse(self.run_assignment(issue, comments + [reply, rejection]))
-        self.assertFalse(self.run_assignment(issue, comments + [reply], final_comments=comments))
+        self.assertFalse(self.run_assignment(issue, comments + [reply], next_comments=comments))
         halted = issue | {"labels": issue["labels"] + [{"name": "factory:halt"}]}
-        self.assertFalse(self.run_assignment(issue, comments + [reply], final_issue=halted))
+        self.assertFalse(self.run_assignment(issue, comments + [reply], next_issue=halted))
         parked = issue | {"labels": issue["labels"] + [{"name": "factory:parked"}]}
         self.assertFalse(self.run_assignment(parked, comments + [reply]))
         routine_issue, routine_comments = self.fixture()
-        self.assertTrue(self.run_assignment(routine_issue, routine_comments, final_issue=issue,
-                                            final_comments=comments + [reply], expected_model="gpt-6.2-astra"))
+        self.assertTrue(self.run_assignment(routine_issue, routine_comments, next_issue=issue,
+                                            next_comments=comments + [reply], expected_model="gpt-6.2-astra"))
+
+    def test_reaction_requires_live_owner_choice_and_matching_ack(self):
+        issue, comments = self.fixture(decision=True)
+        comments[-1]["body"] = LEGACY_REACTIONS
+        ack = {"user": {"id": 41898282}, "body": "<!-- factory-reaction-ack:v1:42:101 -->",
+               "created_at": "2026-01-03T00:01:00Z", "updated_at": "2026-01-03T00:01:00Z"}
+        reaction = {"id": 101, "user": {"login": "kivarsha"}, "content": "hooray",
+                    "created_at": "2026-01-03T00:00:00Z"}
+        self.assertFalse(self.run_assignment(issue, comments, reactions=[reaction]))
+        self.assertTrue(self.run_assignment(issue, comments + [ack], reactions=[reaction],
+                                            expected_model="gpt-6.2-astra"))
+        for invalid in (
+            reaction | {"user": {"login": "outsider"}},
+            reaction | {"content": "heart"},
+            reaction | {"content": "-1"},
+            reaction | {"content": "confused"},
+            reaction | {"created_at": "2026-01-01T00:00:00Z"},
+        ):
+            self.assertFalse(self.run_assignment(issue, comments + [ack], reactions=[invalid]))
+        tied = reaction | {"id": 102, "content": "rocket"}
+        self.assertFalse(self.run_assignment(issue, comments + [ack], reactions=[reaction, tied]))
+        newer = reaction | {"id": 103, "content": "-1", "created_at": "2026-01-04T00:00:00Z"}
+        command = {"id": 102, "user": {"login": "kivarsha"}, "body": "/decide A",
+                   "created_at": "2026-01-02T12:00:00Z", "updated_at": "2026-01-02T12:00:00Z"}
+        self.assertTrue(self.run_assignment(issue, comments + [ack, command], reactions=[reaction],
+                                            expected_model="gpt-6.2-astra"))
+        self.assertFalse(self.run_assignment(issue, comments + [ack, command], reactions=[reaction, newer]))
+        invalid_command = command | {"body": "/decide C", "created_at": "2026-01-05T00:00:00Z",
+                                     "updated_at": "2026-01-05T00:00:00Z"}
+        self.assertFalse(self.run_assignment(issue, comments + [ack, command, invalid_command], reactions=[reaction]))
+        self.assertFalse(self.run_assignment(issue, comments + [ack], reactions=[
+            reaction, reaction | {"id": 102, "created_at": None}
+        ], invalid_reactions=True))
+
+    def bound_fixture(self, kind="reaction", letter="A"):
+        issue, entries = self.fixture(decision=True)
+        issue["labels"] = [{"name": "plan:posted"}, {"name": "decision:made"}]
+        bot = entries[0]["user"]
+        inbox = {"number": 77, "title": "Decisions", "body": "<!-- factory-decisions-inbox:v1 -->",
+                 "user": bot, "state": "open"}
+        link = entries.pop() | {"id": 61, "body": (
+            "Decision: https://github.com/kivarsha/changelog/issues/77#issuecomment-60\n\n"
+            "<!-- factory-inbox:v1:42:77:60 -->")}
+        card = link | {"id": 60, "updated_at": "2026-01-03T00:02:00Z",
+                       "body": f"✅ Decided: {letter} (2026-01-03)\n\n<!-- factory-decision:v2:42 -->"}
+        reply = {"id": 100, "user": {"login": "kivarsha"}, "created_at": "2026-01-03T00:00:00Z",
+                 "updated_at": "2026-01-03T00:00:00Z"}
+        receipt = {"id": 101, "user": bot, "created_at": "2026-01-03T00:01:00Z",
+                   "updated_at": "2026-01-03T00:01:00Z", "body": (
+                       f"Recorded your choice: {letter} (2026-01-03T00:00:00Z).\n\n"
+                       f"<!-- factory-answer:v1:42:60:{kind}:100:{letter} -->")}
+        return (issue, entries + [link, receipt], card, reply,
+                {"inbox": inbox, "expected_model": "gpt-6.2-astra"})
+
+    def test_inbox_reaction_needs_live_receipt_and_source_bound_card(self):
+        issue, entries, card, event, args = self.bound_fixture()
+        reaction = event | {"content": "+1"}
+        entries[-2]["body"] += "\n"
+        args["reactions"] = [reaction]
+        self.assertTrue(self.run_assignment(issue, entries, cards=[card], **args))
+        for bad in [card | {"id": 59}, card | {"user": {"id": 9}},
+                    card | {"created_at": "2026-01-03T00:00:00Z"},
+                    card | {"updated_at": card["created_at"]},
+                    card | {"body": card["body"].replace("A (", "B (")},
+                    card | {"body": card["body"] + "\nExtra"}]:
+            self.assertFalse(self.run_assignment(issue, entries, cards=[bad], **args), bad)
+        self.assertFalse(self.run_assignment(issue, entries, cards=[card], live_card=card | {"body": ""}, **args))
+        for bad_inbox in ({"state": "closed"}, {"title": "Fake"}, {"body": ""}, {"user": {"id": 9}},
+                          {"pull_request": {}}):
+            self.assertFalse(self.run_assignment(issue, entries, cards=[card],
+                                                 **(args | {"inbox": args["inbox"] | bad_inbox})))
+        for bad_link in ({"updated_at": event["created_at"]}, {"id": 55},
+                         {"body": entries[-2]["body"].replace("77#issuecomment", "78#issuecomment")}):
+            self.assertFalse(self.run_assignment(issue, entries[:2] + [entries[-2] | bad_link, entries[-1]],
+                                                 cards=[card], **args))
+        for extra in ([], [entries[-1] | {"updated_at": "2026-01-05T00:00:00Z"}],
+                      [entries[-1] | {"body": entries[-1]["body"].replace("00:00:00Z", "00:00:01Z")}],
+                      [entries[-1] | {"body": entries[-1]["body"].replace("reaction:100:", "inbox:100:")}],
+                      [entries[-1], entries[-1] | {"id": 102, "body": entries[-1]["body"].replace(":100:", ":99:")}]):
+            self.assertFalse(self.run_assignment(issue, entries[:-1] + extra, cards=[card], **args))
+        self.assertFalse(self.run_assignment(issue, entries, cards=[card], **(args | {"reactions": []})))
+
+    def test_owner_correction_during_receipt_write(self):
+        issue, entries, card, event, args = self.bound_fixture()
+        newer = event | {"id": 102, "created_at": "2026-01-03T00:00:10Z", "content": "hooray"}
+        args["reactions"] = [event | {"content": "rocket"}, newer]
+        self.assertFalse(self.run_assignment(issue, entries, cards=[card], **args))
+        corrected = entries[-1] | {"id": 103, "body": (
+            "Recorded your choice: B (2026-01-03T00:00:10Z).\n\n<!-- factory-answer:v1:42:60:reaction:102:B -->")}
+        updated = card | {"body": card["body"].replace("A (", "B (")}
+        self.assertTrue(self.run_assignment(issue, entries + [corrected], cards=[updated], **args))
+        self.assertFalse(self.run_assignment(issue, entries + [corrected], cards=[card],
+                                             **(args | {"reactions": args["reactions"][:1]})))
+        delayed = entries[-1] | {"id": 105}
+        self.assertFalse(self.run_assignment(issue, entries[:-1] + [corrected, delayed], cards=[updated], **args))
+
+    def test_recorded_pause_survives_retraction_before_card_restore(self):
+        issue, entries, card, event, args = self.bound_fixture()
+        args["reactions"] = [event | {"content": "rocket"}]
+        messages = {"hold": "You put this decision on hold.",
+                    "ambiguous": "Two answers arrived together. Leave only your choice. If the card reopened, send it again."}
+        for kind, seconds, expected in (("hold", "11", False), ("hold", "00", False),
+                                        ("ambiguous", "11", False), ("ambiguous", "00", True)):
+            pause = entries[-1] | {"id": 104, "body": (
+                f"#7: {messages[kind]}\n\n<!-- factory-inbox-status:v1:42:60:{kind}:2026-01-03T00:00:{seconds}+00:00 -->")}
+            self.assertEqual(self.run_assignment(issue, entries, cards=[card, pause], **args),
+                             expected, (kind, seconds))
+
+    def test_partial_reconciliation_never_authorizes_assignment(self):
+        issue, entries, card, event, args = self.bound_fixture()
+        args["reactions"] = [event | {"content": "rocket"}]
+        canonical = ("Which option?\n\n🚀 A. One\n🎉 B. Two\n👎 Hold\n😕 Question\n\n👍 Recommendation: A\n\n"
+                     "React to answer. Comment if you need more.\n\n"
+                     "Source: https://github.com/kivarsha/changelog/issues/7#issuecomment-42\n\n"
+                     "<!-- factory-decision:v2:42 -->")
+        for updated in (card["created_at"], card["updated_at"]):
+            self.assertFalse(self.run_assignment(issue, entries,
+                                                 cards=[card | {"body": canonical, "updated_at": updated}], **args))
+        for names in (["plan:posted"], ["plan:posted", "needs:decision"],
+                      ["plan:posted", "decision:made", "needs:decision"]):
+            self.assertFalse(self.run_assignment(issue | {"labels": [{"name": n} for n in names]}, entries,
+                                                 cards=[card], **args))
+        self.assertTrue(self.run_assignment(issue, entries, cards=[card], **args))
+
+    def test_targeted_inbox_commands_compete_with_source_and_reactions(self):
+        issue, entries, card, event, args = self.bound_fixture("inbox", "B")
+        command = event | {"body": "/decide kivarsha/changelog#7 B"}
+        self.assertTrue(self.run_assignment(issue, entries, cards=[card, command], **args))
+        for body in ("/decide B", "/decide B #7", "/decide kivarsha/changelog#8 B", "/decide other/repo#7 B",
+                     "/decide kivarsha/changelog#7 C"):
+            self.assertFalse(self.run_assignment(issue, entries, cards=[card, command | {"body": body}], **args), body)
+        tied = event | {"id": 200, "body": "/decide B"}
+        self.assertFalse(self.run_assignment(issue, entries + [tied], cards=[card, command], **args))
+        earlier = "2026-01-02T03:00:00Z"
+        for site in ("inbox", "source"):
+            veto = event | {"id": 99, "created_at": earlier, "updated_at": earlier,
+                            "body": "/reject" + (" kivarsha/changelog#7" if site == "inbox" else "")}
+            self.assertFalse(self.run_assignment(issue, entries + ([veto] if site == "source" else []),
+                                                 cards=[card, command] + ([veto] if site == "inbox" else []), **args))
+        self.assertFalse(self.run_assignment(issue | {"labels": issue["labels"] + [{"name": "factory:parked"}]},
+                                             entries, cards=[card, command], **args))
+        source_receipt = entries[-1] | {"body": entries[-1]["body"].replace(":inbox:", ":source:")}
+        self.assertTrue(self.run_assignment(issue, entries[:-1] + [source_receipt, tied | {"id": 100}],
+                                            cards=[card], **args))
+
+    def test_scoped_commands_only_authorize_the_exact_inbox_target(self):
+        issue, entries, card, event, args = self.bound_fixture("inbox")
+        for verb, choice in (("/decide", " A"), ("/approve", "")):
+            for target in ("#7", "kivarsha/changelog#7", "#70", "#07", "other/changelog#7",
+                           "kivarsha/other#7", "kivarsha/changelog#70"):
+                with self.subTest(verb=verb, target=target):
+                    command = event | {"body": f"{verb} {target}{choice}"}
+                    matches = target in ("#7", "kivarsha/changelog#7")
+                    self.assertEqual(self.run_assignment(issue, entries, cards=[card, command], **args), matches)
+                    if matches:
+                        receipt = entries[-1] | {"body": entries[-1]["body"].replace(":inbox:", ":source:")}
+                        self.assertFalse(self.run_assignment(issue, entries[:-1] + [command, receipt], cards=[card], **args))
+
+    def test_multiline_inbox_hold_supersedes_approval_only_on_its_target(self):
+        issue, entries, card, event, args = self.bound_fixture("inbox")
+        approved = event | {"body": "/approve #7"}
+        later = "2026-01-03T00:03:00Z"
+        for target, assign in (("#7", False), ("kivarsha/changelog#7", False), ("#70", True)):
+            with self.subTest(target=target):
+                hold = event | {"id": 102, "created_at": later, "updated_at": later, "body": f"/hold {target}\nreason"}
+                self.assertEqual(self.run_assignment(issue, entries, cards=[card, approved, hold], **args), assign)
+
+    def test_rechecks_decision_before_assignment(self):
+        issue, entries, card, event, args = self.bound_fixture()
+        args.update(cards=[card], reactions=[event | {"content": "rocket"}])
+        for content in ("-1", "confused", "heart"):
+            later = event | {"id": 105, "created_at": "2026-01-04T00:00:00Z", "content": content}
+            self.assertFalse(self.run_assignment(issue, entries, next_reactions=args["reactions"] + [later], **args))
+        self.assertFalse(self.run_assignment(issue, entries, next_reactions=[], **args))
+        self.assertFalse(self.run_assignment(issue, entries, next_comments=entries[:-1], **args))
+
+    def test_queue_skips_retracted_inbox_decision_and_assigns_next_plan(self):
+        issue, entries, card, event, args = self.bound_fixture()
+        entries[0]["body"] += "\nReview `Factory.swift`."
+        queue = [self.queue_item(8), self.queue_item(7)]
+        args.update(queue=queue, cards=[card], reactions=[event | {"content": "rocket"}],
+                    other_comments=self.fixture()[1], pulls=[self.copilot_pull()], files={10: ["README.md"]})
+        self.run_assignment(issue, entries, expected_order=[7], **args)
+        self.run_assignment(issue, entries, expected_order=[8], retract_during_overlap=True,
+                            **(args | {"expected_model": "gpt-6.2-sol"}))
+
+    def test_only_unanswered_command_brief_can_migrate_to_inbox(self):
+        issue, entries, card, event, args = self.bound_fixture()
+        args.update(cards=[card], reactions=[event | {"content": "rocket"}])
+        legacy = self.fixture(decision=True)[1][-1] | {
+            "created_at": "2026-01-01T04:00:00Z", "updated_at": "2026-01-01T04:00:00Z"}
+        self.assertTrue(self.run_assignment(issue, entries + [legacy], **args))
+        old_answer = event | {"body": "/approve", "created_at": "2026-01-01T06:00:00Z",
+                              "updated_at": "2026-01-01T06:00:00Z"}
+        for extra in ([legacy, old_answer], [legacy, legacy], [legacy | {"body": LEGACY_REACTIONS}],
+                      [legacy | {"updated_at": card["created_at"]}], [legacy | {"id": card["id"]}],
+                      [legacy | {"body": LEGACY_COMMANDS.replace("v2:42", "v2:1")}]):
+            self.assertFalse(self.run_assignment(issue, entries + extra, **args))
+
+    def test_missing_source_binding_cannot_hide_orphan_inbox_card(self):
+        issue, entries, card, event, args = self.bound_fixture()
+        legacy = self.fixture(decision=True)[1][-1]
+        approved = entries[:2] + [legacy, event | {"body": "/approve"}]
+        args["reactions"] = [event | {"id": 111, "created_at": "2026-01-04T00:00:00Z", "content": "-1"}]
+        self.assertTrue(self.run_assignment(issue, approved, **args))
+        orphan = card | {"body": "Source: https://github.com/kivarsha/changelog/issues/7#issuecomment-42\n\n"
+                         "<!-- factory-decision:v2:42 -->", "updated_at": card["created_at"]}
+        self.assertFalse(self.run_assignment(issue, approved, cards=[orphan], **args))
+        self.assertFalse(self.run_assignment(issue, approved, cards=[card], **args))
+        self.assertFalse(self.run_assignment(issue, approved + [entries[-1]], **args))
+        self.assertFalse(self.run_assignment(issue, approved, inboxes=[args["inbox"], args["inbox"] | {"number": 78}],
+                                             **args))
+
+    def test_legacy_prose_approval_does_not_authorize_an_inbox_card(self):
+        issue, entries = self.fixture(decision=True)
+        reply = {"id": 100, "user": {"login": "kivarsha"}, "body": "/approve",
+                 "created_at": "2026-01-03T00:00:00Z", "updated_at": "2026-01-03T00:00:00Z"}
+        prose = entries[0] | {"body": entries[0]["body"].replace('"recommendation": "One"',
+                                                                 '"recommendation": "Discuss both"')}
+        legacy = entries[-1] | {"body": LEGACY_COMMANDS.replace("Recommendation: One", "Recommendation: Discuss both")}
+        self.assertTrue(self.run_assignment(issue, [prose, entries[1], legacy, reply], expected_model="gpt-6.2-astra"))
+        issue, entries, card, event, args = self.bound_fixture("inbox", "B")
+        command = event | {"body": "/approve kivarsha/changelog#7"}
+        for text, expected in (("Choose B", True), ("B: Two", True), ("Two", True),
+                               ("Consider B", False), ("Choose C", False)):
+            plan = entries[0] | {"body": entries[0]["body"].replace('"recommendation": "One"',
+                                                                    f'"recommendation": "{text}"')}
+            self.assertEqual(self.run_assignment(issue, [plan, *entries[1:]], cards=[card, command], **args),
+                             expected, text)
 
 
 if __name__ == "__main__":

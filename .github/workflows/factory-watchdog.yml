@@ -61,8 +61,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
-      contents: write
-      pull-requests: write
+      contents: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -80,12 +79,150 @@ jobs:
           permission-contents: write
           permission-pull-requests: write
           permission-workflows: write
-      - name: Warn on factory token fallback
+      - name: Retry factory write token mint
+        id: app-token-retry
         if: steps.app-token.outputs.token == ''
-        run: echo "::warning::Using github.token for branch updates. Downstream CI may not start."
+        continue-on-error: true
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.FACTORY_APP_CLIENT_ID }}
+          private-key: ${{ secrets.FACTORY_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: changelog
+          permission-contents: write
+          permission-pull-requests: write
+          permission-workflows: write
+      - name: Report skipped branch update
+        if: steps.app-token.outputs.token == '' && steps.app-token-retry.outputs.token == ''
+        run: echo "::warning::Skipped branch update. Neither factory App token mint returned a token."
       - name: Update one behind branch
+        if: steps.app-token.outputs.token != '' || steps.app-token-retry.outputs.token != ''
         env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token || steps.app-token-retry.outputs.token }}
           GH_REPO: ${{ github.repository }}
           FACTORY_ALLOWED_AUTHORS: ${{ vars.FACTORY_ALLOWED_AUTHORS || '["kivarsha"]' }}
         run: python3 -m scripts.factory.watchdog --update-behind
+
+  nudge:
+    if: >-
+      vars.FACTORY_ASSIGN_ENABLED == 'true' && github.ref == 'refs/heads/main' && !inputs.probe_pr &&
+      ((github.event_name == 'schedule' && github.event.schedule == '*/30 * * * *') ||
+      github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_run')
+    environment: factory-assign
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      checks: read
+      pull-requests: read
+    steps:
+      - name: Request bounded Copilot repairs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMENT_TOKEN: ${{ secrets.GH_AW_AGENT_TOKEN }}
+          OWNER_ID: ${{ github.repository_owner_id }}
+          GH_REPO: ${{ github.repository }}
+          ALLOWED_AUTHORS: ${{ vars.FACTORY_ALLOWED_AUTHORS || '["kivarsha"]' }}
+        shell: python3 -I {0}
+        run: |
+          import json
+          import os
+          import re
+          import subprocess
+
+          repo = os.environ["GH_REPO"]
+          owner, _ = repo.split("/")
+          owner_id = int(os.environ["OWNER_ID"])
+          comment_token = os.environ.pop("COMMENT_TOKEN")
+          allowed = json.loads(os.environ["ALLOWED_AUTHORS"])
+          if not isinstance(allowed, list) or not all(isinstance(login, str) for login in allowed):
+              raise SystemExit("Invalid author allowlist.")
+
+          def api(path, *args, token=None):
+              env = os.environ if token is None else {**os.environ, "GH_TOKEN": token}
+              result = subprocess.run(["gh", "api", path, *args], env=env, capture_output=True, text=True)
+              if result.returncode:
+                  raise SystemExit(f"GitHub API request failed: {path}")
+              return json.loads(result.stdout)
+
+          def items(path, key=None):
+              pages = api(f"repos/{repo}/{path}", "--paginate", "--slurp")
+              if not isinstance(pages, list) or not pages:
+                  raise SystemExit("Invalid GitHub API pagination.")
+              for page in pages:
+                  if key is not None:
+                      page = page[key]
+                  if not isinstance(page, list):
+                      raise SystemExit("Invalid GitHub API page.")
+                  yield from page
+
+          def eligible(pr):
+              author = pr["user"]
+              managed = (author["type"] == "Bot" and author["id"] == 198982749 or
+                         author["type"] == "User" and author["login"] in allowed and
+                         any(user["id"] == 198982749 for user in pr["assignees"]))
+              stops = {"factory:halt", "factory:parked", "needs:decision", "factory:rejected",
+                       "factory:major-pending", "factory:blocked", "blocked"}
+              return (managed and pr["state"] == "open" and pr["base"]["ref"] == "main" and
+                      (pr["head"]["repo"] or {}).get("full_name") == repo and
+                      not pr["title"].startswith("Blocked:") and
+                      not stops.intersection(label["name"] for label in pr["labels"]))
+
+          def idle(number):
+              work = sorted((event for event in items(f"issues/{number}/timeline?per_page=100")
+                             if event["event"].startswith("copilot_work_")), key=lambda e: e["created_at"])
+              return len(work) % 2 == 0 and all(
+                  (event.get("performed_via_github_app") or {}).get("id") == 1143301 and
+                  (i == 0 or work[i-1]["created_at"] < event["created_at"]) and
+                  event["event"] == ("copilot_work_finished" if i % 2 else "copilot_work_started")
+                  for i, event in enumerate(work))
+
+          def body(number, sha):
+              return (f"@copilot Repair the merge conflict or failed required checks on PR #{number} at {sha}.\n\n"
+                      f"<!-- factory-watchdog:nudge:v1:{sha} -->")
+
+          def sent_heads(number):
+              heads = set()
+              for comment in items(f"issues/{number}/comments?per_page=100"):
+                  if comment["user"]["id"] != owner_id or comment["user"]["login"] != owner:
+                      continue
+                  text = comment["body"] or ""
+                  marker = re.search(r"<!-- factory-watchdog:nudge:v1:([0-9a-f]{40}) -->\Z", text)
+                  if marker and text == body(number, marker[1]):
+                      heads.add(marker[1])
+              return heads
+
+          def required_failure(sha):
+              required = {(check["context"], check["integration_id"])
+                          for rule in items("rules/branches/main") if rule["type"] == "required_status_checks"
+                          for check in rule["parameters"]["required_status_checks"]
+                          if (check.get("integration_id") or 0) > 0}
+              if not required:
+                  return False
+              return any(run["head_sha"] == sha and (run["name"], run["app"]["id"]) in required and
+                         run["status"] == "completed" and run["conclusion"] in {"failure", "timed_out", "action_required"}
+                         for run in items(f"commits/{sha}/check-runs?filter=latest&per_page=100", "check_runs"))
+
+          for pr in items("pulls?state=open&base=main&per_page=100"):
+              if not eligible(pr):
+                  continue
+              number, sha = pr["number"], pr["head"]["sha"]
+              if type(number) is not int or number < 1 or not re.fullmatch(r"[0-9a-f]{40}", sha):
+                  continue
+              resource = f"repos/{repo}/pulls/{number}"
+              heads = sent_heads(number)
+              if sha in heads or len(heads) >= 2:
+                  continue
+              live = api(resource)
+              if not eligible(live) or live["number"] != number or live["head"]["sha"] != sha:
+                  continue
+              dirty = live["mergeable_state"] == "dirty"
+              if not idle(number) or (not dirty and not required_failure(sha)):
+                  continue
+              live = api(resource)
+              if (not eligible(live) or live["number"] != number or live["head"]["sha"] != sha or
+                      (dirty and live["mergeable_state"] != "dirty")):
+                  continue
+              posted = api(f"repos/{repo}/issues/{number}/comments", "--method", "POST",
+                           "-f", f"body={body(number, sha)}", token=comment_token)
+              if posted["user"]["id"] != owner_id:
+                  raise SystemExit("Repair comment not posted by repository owner.")
