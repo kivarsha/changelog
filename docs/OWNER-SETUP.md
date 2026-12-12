@@ -64,6 +64,19 @@ Fine-grained token requirements are documented for
 [assignment](https://github.github.com/gh-aw/reference/copilot-cloud-agent/#authentication)
 and [inference](https://github.github.com/gh-aw/reference/auth/#copilot_github_token).
 
+## Weekly factory digest
+
+Set the repository Actions variable `FACTORY_CONTROLS_ISSUE` to the number
+of an open controls issue and subscribe to it. On Mondays the digest links
+open decisions and any proposed fixes. Follow a proposal's idea-form link
+to send it to the planner. Close the proposal after submitting or declining it.
+
+The first assignment token expires on 2027-01-11. Set a private calendar
+reminder to renew it before then. After each renewal, replace the secret in
+`factory-assign` and set `FACTORY_ASSIGNMENT_TOKEN_EXPIRES_ON` to the next
+expiry (`YYYY-MM-DD`). Only the date goes in this variable and the public
+digest. Never enter the token in an issue, variable or workflow input.
+
 ## Later hardening
 
 1. Keep interaction limits at collaborators only and renew before expiration.

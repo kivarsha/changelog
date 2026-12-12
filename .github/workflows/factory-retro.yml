@@ -1,0 +1,39 @@
+name: Factory metrics and weekly retro
+on:
+  schedule:
+    - cron: '37 3 * * 2-6,0'
+    - cron: '37 3 * * 1'
+  workflow_dispatch:
+    inputs:
+      retro:
+        description: Publish the retro for the last completed ISO week
+        type: boolean
+        default: false
+
+permissions: {}
+concurrency:
+  group: factory-metrics-and-retro
+  cancel-in-progress: false
+
+jobs:
+  metrics:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Record yesterday and publish the Monday retro
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          FACTORY_CONTROLS_ISSUE: ${{ vars.FACTORY_CONTROLS_ISSUE }}
+          ASSIGNMENT_EXPIRY: ${{ vars.FACTORY_ASSIGNMENT_TOKEN_EXPIRES_ON || '2027-01-11' }}
+          WEEKLY_RETRO: ${{ github.event.schedule == '37 3 * * 1' || inputs.retro == true }}
+        run: python3 -m scripts.factory.retro

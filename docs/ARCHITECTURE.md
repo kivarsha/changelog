@@ -91,6 +91,24 @@ retry planning, but prior decision brief blocks replanning, so old reply
 cannot authorize new plan. Then use new issue. Recovery still needs
 end-to-end test.
 
+The factory records six daily Actions metrics in one numeric ledger comment
+per ISO week on the controls issue. Runs are grouped by UTC creation day.
+It counts startup failures on `main`, red push CI on `main`, and distinct PR
+heads with a failed required job. Job durations for observed PR SHAs and
+the planner are split by Linux/macOS (minutes, not billing). macOS queue
+wait measures the median minutes from job creation to start. Missing
+observations stay unknown.
+
+On Mondays a deterministic retro reads the previous week's ledger. Repeated
+failures or queue delays can produce `factory:improve` issues with a baseline,
+target and measurement window. At most three in seven days and three open;
+unknown quota stops publication. The owner submits selected ideas through
+the normal planner and assignment checks. Speed-only proposals need no
+extra brief. A proposal to lower rigor requires an owner decision; the
+current templates never propose weakening a check. No model, assignment
+credential, PR checkout or run artifact is used. The digest contains owner
+steps only; `factory:halt` on the controls issue pauses collection and filing.
+
 Actions has planned $50 monthly cap; AI and other usage need separate limits.
 Escalate unresolved decisions, failed security gates, suspected exposure,
 billing uncertainty to owner. Never assume alert is spending stop.
