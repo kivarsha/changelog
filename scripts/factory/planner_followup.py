@@ -4,6 +4,7 @@
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -15,11 +16,17 @@ def decision_brief(plan, comment_id):
         raise InvalidPlan("invalid plan")
     if not isinstance(comment_id, int) or comment_id <= 0:
         raise InvalidPlan("invalid plan")
-    options = "\n".join(f"{letter}. {text}" for letter, text in zip("ABC", plan.options))
+    options = "\n".join(
+        f"{emoji} {letter}. {text}"
+        for emoji, letter, text in zip(
+            ("🚀", "🎉", "❤️"), "ABC",
+            (re.sub(r"^[ABC][.:)]\s+", "", option) for option in plan.options),
+        )
+    )
     return (
-        f"{plan.question} @kivarsha\n\n{options}\n\n"
-        f"Recommendation: {plan.recommendation}\n\n"
-        "Reply `/decide A`, `/decide B`, `/decide C` or `/approve`.\n\n"
+        f"{plan.question}\n\n{options}\n👎 Hold\n😕 Question\n\n"
+        f"👍 Recommendation: {plan.recommendation} @kivarsha\n\n"
+        "React to answer. Comment if you need more.\n\n"
         f"<!-- factory-decision:v2:{comment_id} -->\n"
     )
 

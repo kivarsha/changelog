@@ -29,6 +29,7 @@ _CONTROL = (
     "scripts/install-ci-tools.sh",
     "scripts/repo-settings/*",
     "tests/test_diff_inventory.py",
+    "tests/test_decision_reactions.py",
     "tests/test_canary_probe.py",
     "tests/test_auto_merge_workflow.py",
     "tests/test_decisions.py",

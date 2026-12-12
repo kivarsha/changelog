@@ -2,6 +2,7 @@ name: Assign planned ideas
 on:
   schedule:
     - cron: '17 */6 * * *'
+  workflow_dispatch:
   workflow_run:
     workflows: [Factory Planner]
     types: [completed]
@@ -41,7 +42,7 @@ jobs:
     if: >-
       vars.FACTORY_ASSIGN_ENABLED == 'true' &&
       github.ref == 'refs/heads/main' &&
-      (github.event_name == 'schedule' ||
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
       ((github.event_name == 'workflow_run' &&
        github.event.workflow_run.conclusion == 'success' &&
        github.event.workflow_run.head_branch == 'main' &&
@@ -75,7 +76,8 @@ jobs:
           issue_file="$(mktemp)"
           comments_file="$(mktemp)"
           edits_file="$(mktemp)"
-          trap 'rm -f "$issue_file" "$comments_file" "$edits_file"' EXIT
+          reactions_file="$(mktemp)"
+          trap 'rm -f "$issue_file" "$comments_file" "$edits_file" "$reactions_file"' EXIT
           failed=0
           while IFS= read -r number; do
             [[ "$number" =~ ^[1-9][0-9]*$ ]] || continue
@@ -84,6 +86,24 @@ jobs:
               echo "::error::Could not read issue #$number."
               failed=1
               continue
+            fi
+            brief_id="$(jq -r '
+              (add // []) as $comments |
+              [$comments[] | select(.user.id == 41898282 and .created_at == .updated_at and
+                (.body | contains("Factory plan (v1)")))] as $plans |
+              [$comments[] | select(.user.id == 41898282 and .created_at == .updated_at and
+                (.body | contains("<!-- factory-decision:v2:" + ($plans[0].id | tostring) + " -->")) and
+                (.body | contains("React to answer. Comment if you need more.")))] as $briefs |
+              if ($plans | length) == 1 and ($briefs | length) == 1 then $briefs[0].id else empty end
+            ' "$comments_file")"
+            printf '[[]]\n' > "$reactions_file"
+            if [ -n "$brief_id" ]; then
+              [[ "$brief_id" =~ ^[1-9][0-9]*$ ]]
+              if ! gh api --paginate --slurp "repos/$GH_REPO/issues/comments/$brief_id/reactions?per_page=100" > "$reactions_file"; then
+                echo "::error::Could not read decision reactions for issue #$number."
+                failed=1
+                continue
+              fi
             fi
             # GraphQL variables are bound with -f/-F, not by the shell.
             # shellcheck disable=SC2016
@@ -96,6 +116,7 @@ jobs:
             input_hash="$(jq -jr '.body // ""' "$issue_file" | sha256sum | cut -d' ' -f1)"
             title_hash="$(jq -jr '.title // ""' "$issue_file" | sha256sum | cut -d' ' -f1)"
             if ! jq -en --slurpfile issues "$issue_file" --slurpfile pages "$comments_file" --slurpfile edits "$edits_file" \
+              --slurpfile reactions "$reactions_file" \
               --argjson allowed "$ALLOWED_AUTHORS" --arg hash "$input_hash" --arg title_hash "$title_hash" '
                 $issues[0] as $issue | ($pages[0] | add // []) as $comments |
                 [$issue.labels[].name] as $labels |
@@ -109,6 +130,14 @@ jobs:
                 [$comments[] | select(.user.id == 41898282 and .created_at == .updated_at and
                   (.body | contains("<!-- factory-decision:v2:" + ($plans[0].id | tostring) + " -->")))] as $briefs |
                 (try ($plans[0].body | capture("(?s)```json\\s*\\n(?<json>.*?)\\n```").json | fromjson) catch null) as $plan |
+                [$reactions[0][][] | select(.user.login == "kivarsha" and
+                  .created_at >= $briefs[0].created_at and
+                  (.content == "+1" or .content == "rocket" or .content == "tada" or
+                   .content == "heart" or .content == "-1" or .content == "confused"))] as $answers_by_reaction |
+                [$comments[] | select(.user.login == "kivarsha" and .created_at == .updated_at and
+                  .created_at > $briefs[0].created_at and
+                  (.body | gsub("^\\s+|\\s+$"; "") |
+                    . == "/approve" or test("^/decide [ABC]$")))] as $commands |
                 ($issue.body // "") as $body |
                 ($issue.state == "open" and ($issue | has("pull_request") | not) and
                  ($labels | index("factory:rejected") == null) and
@@ -131,13 +160,33 @@ jobs:
                   else
                     $plan.decision_needed == true and ($briefs | length == 1) and
                     ($plan.options | type == "array" and length >= 1 and length <= 3) and
-                    ([$comments[] | select(.user.login == "kivarsha" and
-                       .created_at == .updated_at and .created_at > $briefs[0].created_at) |
-                       (.body | gsub("^\\s+|\\s+$"; "")) |
-                       select(. as $reply | $reply == "/approve" or
-                         (if ($reply | test("^/decide [ABC]$")) then
-                           (["A", "B", "C"] | index($reply[-1:])) < ($plan.options | length)
-                          else false end))] | unique | length == 1)
+                    (if ($answers_by_reaction | length) > 0 and
+                        (($commands | length) == 0 or
+                         ($answers_by_reaction | map(.created_at) | max) >= ($commands | map(.created_at) | max))
+                     then
+                       ($answers_by_reaction | map(.created_at) | max) as $latest |
+                       [$answers_by_reaction[] | select(.created_at == $latest)] as $latest_reactions |
+                       ($latest_reactions | length == 1) and
+                       (($commands | length == 0) or ($commands | map(.created_at) | max) != $latest) and
+                       ([$comments[] | select(.user.id == 41898282 and .created_at == .updated_at and
+                         (.body | contains("<!-- factory-reaction-ack:v1:" +
+                           ($plans[0].id | tostring) + ":" + ($latest_reactions[0].id | tostring) + " -->")))] | length == 1) and
+                       ($latest_reactions[0].content == "+1" or $latest_reactions[0].content == "rocket" or
+                        ($latest_reactions[0].content == "tada" and ($plan.options | length) >= 2) or
+                        ($latest_reactions[0].content == "heart" and ($plan.options | length) >= 3))
+                     else
+                       ([$comments[] | select(.user.login == "kivarsha" and
+                          .created_at == .updated_at and .created_at > $briefs[0].created_at) |
+                          (.body | gsub("^\\s+|\\s+$"; "")) |
+                          select(. as $reply | $reply == "/approve" or
+                            (if ($reply | test("^/decide [ABC]$")) then
+                              (["A", "B", "C"] | index($reply[-1:])) < ($plan.options | length)
+                             else false end))] | unique | length == 1) and
+                       (($commands | length == 0) or
+                         (($commands | max_by(.created_at).body | gsub("^\\s+|\\s+$"; "")) as $latest_command |
+                          $latest_command == "/approve" or
+                          (["A", "B", "C"] | index($latest_command[-1:])) < ($plan.options | length)))
+                     end)
                   end))
               ' >/dev/null; then
               continue

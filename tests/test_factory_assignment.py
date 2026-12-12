@@ -27,11 +27,12 @@ class AssignmentWorkflowTests(unittest.TestCase):
 
     def run_assignment(self, issue, comments, edited_at=None, missing_assignment=False,
                        sweep_failure=False, sweep_read_failure=False, expected_model="gpt-6.2-sol",
-                       missing_model=False):
+                       missing_model=False, reactions=None):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "issue.json").write_text(json.dumps(issue))
             (root / "comments.json").write_text(json.dumps([comments]))
+            (root / "reactions.json").write_text(json.dumps([reactions or []]))
             (root / "edits.json").write_text(json.dumps({"data": {"repository": {"issue": {"lastEditedAt": edited_at}}}}))
             mock = root / "gh"
             mock.write_text(
@@ -42,6 +43,7 @@ class AssignmentWorkflowTests(unittest.TestCase):
                 "printf '%s\\n' '{\"assignees\":[{\"id\":198982749}]}' ;; "
                 "*) printf '%s\\n' \"$ASSIGNMENT_RESPONSE\" ;; esac ;;\n"
                 "  *graphql*) cat \"$FIXTURE_ROOT/edits.json\" ;;\n"
+                "  *reactions?*) cat \"$FIXTURE_ROOT/reactions.json\" ;;\n"
                 "  *comments?*) cat \"$FIXTURE_ROOT/comments.json\" ;;\n"
                 "  *'issues?state=open'*) printf '%s\\n' '[[{\"number\":7},{\"number\":8}]]' ;;\n"
                 "  *issues/7*) if [ \"$READ_FAILURE\" = 1 ]; then exit 1; fi; cat \"$FIXTURE_ROOT/issue.json\" ;;\n"
@@ -129,6 +131,37 @@ class AssignmentWorkflowTests(unittest.TestCase):
         self.assertFalse(self.run_assignment(issue, comments + [reply | {"updated_at": "2026-01-04T00:00:00Z"}]))
         issue["labels"] = [{"name": "plan:posted"}]
         self.assertFalse(self.run_assignment(issue, comments + [reply]))
+
+    def test_reaction_requires_live_owner_choice_and_matching_ack(self):
+        issue, comments = self.fixture(decision=True)
+        comments[-1]["id"] = 44
+        comments[-1]["body"] += "\nReact to answer. Comment if you need more."
+        ack = {"user": {"id": 41898282}, "body": "<!-- factory-reaction-ack:v1:42:101 -->",
+               "created_at": "2026-01-03T00:01:00Z", "updated_at": "2026-01-03T00:01:00Z"}
+        reaction = {"id": 101, "user": {"login": "kivarsha"}, "content": "tada",
+                    "created_at": "2026-01-03T00:00:00Z"}
+        self.assertFalse(self.run_assignment(issue, comments, reactions=[reaction]))
+        self.assertTrue(self.run_assignment(issue, comments + [ack], reactions=[reaction],
+                                            expected_model="gpt-6.2-astra"))
+        for invalid in (
+            reaction | {"user": {"login": "outsider"}},
+            reaction | {"content": "heart"},
+            reaction | {"content": "-1"},
+            reaction | {"content": "confused"},
+            reaction | {"created_at": "2026-01-01T00:00:00Z"},
+        ):
+            self.assertFalse(self.run_assignment(issue, comments + [ack], reactions=[invalid]))
+        tied = reaction | {"id": 102, "content": "rocket"}
+        self.assertFalse(self.run_assignment(issue, comments + [ack], reactions=[reaction, tied]))
+        newer = reaction | {"id": 103, "content": "-1", "created_at": "2026-01-04T00:00:00Z"}
+        command = {"user": {"login": "kivarsha"}, "body": "/decide A",
+                   "created_at": "2026-01-02T12:00:00Z", "updated_at": "2026-01-02T12:00:00Z"}
+        self.assertTrue(self.run_assignment(issue, comments + [ack, command], reactions=[reaction],
+                                            expected_model="gpt-6.2-astra"))
+        self.assertFalse(self.run_assignment(issue, comments + [ack, command], reactions=[reaction, newer]))
+        invalid_command = command | {"body": "/decide C", "created_at": "2026-01-05T00:00:00Z",
+                                     "updated_at": "2026-01-05T00:00:00Z"}
+        self.assertFalse(self.run_assignment(issue, comments + [ack, command, invalid_command], reactions=[reaction]))
 
 
 if __name__ == "__main__":

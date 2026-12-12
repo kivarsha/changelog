@@ -8,6 +8,7 @@ import subprocess
 import sys
 
 from scripts.factory.planner import InvalidPlan, parse_comment
+from scripts.factory.decision_reactions import select
 
 
 _BOT = 41898282
@@ -72,20 +73,105 @@ def comments(repo, issue):
     return api(f"repos/{repo}/issues/{issue}/comments?per_page=100", paginate=True)
 
 
+def reaction_choice(repo, entries, plan_id, brief_time, option_count):
+    marker = f"<!-- factory-decision:v2:{plan_id} -->"
+    briefs = [
+        item for item in entries
+        if item.get("user", {}).get("id") == _BOT and marker in item.get("body", "")
+    ]
+    if len(briefs) != 1:
+        raise ValueError("ambiguous decision")
+    brief = briefs[0]
+    if "React to answer. Comment if you need more." not in brief["body"]:
+        return None
+    brief_id = brief.get("id")
+    if type(brief_id) is not int or brief_id <= 0:
+        raise ValueError("invalid brief")
+    reactions = api(f"repos/{repo}/issues/comments/{brief_id}/reactions?per_page=100", paginate=True)
+    choice = select(reactions, brief_time, option_count)
+    if not choice:
+        return None
+    reaction_times = [
+        timestamp(item["created_at"]) for item in reactions
+        if item.get("user", {}).get("login", "").casefold() == "kivarsha"
+        and item.get("content") in ("+1", "rocket", "tada", "heart", "-1", "confused")
+        and timestamp(item["created_at"]) >= brief_time
+    ]
+    command_times = [
+        timestamp(item["created_at"]) for item in entries
+        if valid_reply(item, brief_time, option_count) or (
+            isinstance(item.get("user"), dict) and item["user"].get("login", "").casefold() == "kivarsha"
+            and item.get("body", "").strip() == "/reject"
+            and item.get("created_at") == item.get("updated_at")
+            and timestamp(item["created_at"]) > brief_time
+        )
+    ]
+    if command_times:
+        latest_command = max(command_times)
+        latest_reaction = max(reaction_times)
+        if latest_command > latest_reaction:
+            return None
+        if latest_command == latest_reaction:
+            return ("ambiguous", None, None)
+    return choice
+
+
+def acknowledge_reaction(number, entries, plan_id, choice, assign_enabled):
+    if not choice:
+        return
+    result, reaction_id, content = choice
+    marker_id = "ambiguous" if result == "ambiguous" else str(reaction_id)
+    marker = f"<!-- factory-reaction-ack:v1:{plan_id}:{marker_id} -->"
+    if any(item.get("user", {}).get("id") == _BOT and marker in item.get("body", "") for item in entries):
+        return
+    if result == "ambiguous":
+        message = "@kivarsha Two reactions have the same timestamp. Please remove all but your choice."
+    elif result == "invalid":
+        message = "@kivarsha That reaction has no matching option. Please choose an option shown above."
+    elif result == "hold":
+        message = "Got it: hold (👎). Assignment is paused."
+    elif result == "question":
+        message = "Got it: question (😕). I'll wait for your comment."
+    else:
+        emoji = {"+1": "👍", "rocket": "🚀", "tada": "🎉", "heart": "❤️"}[content]
+        selection = "recommendation" if result == "recommendation" else result
+        status = "Assignment will check your answer." if assign_enabled else (
+            "Waiting for the assignment switch; it starts automatically."
+        )
+        message = f"Got it: {selection} ({emoji}). {status}"
+    subprocess.run(
+        ["gh", "issue", "comment", str(number), "--body", f"{message}\n\n{marker}"],
+        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+    )
+
+
 def main():
     repo = os.environ["GH_REPO"]
-    if sys.argv[1:] == ["remind"]:
+    if sys.argv[1:] in (["remind"], ["reconcile"]):
         issues = api(f"repos/{repo}/issues?state=open&labels=needs%3Adecision&per_page=100", paginate=True)
         allowed = json.loads(os.environ["FACTORY_ALLOWED_AUTHORS"])
         if not isinstance(allowed, list) or not all(isinstance(item, str) for item in allowed):
             raise ValueError("invalid allowlist")
         failed = False
+        dispatch_assignment = False
         for issue in issues:
             if "pull_request" in issue or issue["user"]["login"].casefold() not in {a.casefold() for a in allowed}:
                 continue
             number = int(issue["number"])
             try:
-                _, when, answered, reminded, conflicted, plan_id = state(comments(repo, number))
+                entries = comments(repo, number)
+                plan, when, answered, reminded, conflicted, plan_id = state(entries)
+                choice = reaction_choice(repo, entries, plan_id, when, len(plan.options))
+                if sys.argv[1:] == ["reconcile"]:
+                    acknowledge_reaction(number, entries, plan_id, choice,
+                                         os.environ.get("FACTORY_ASSIGN_ENABLED") == "true")
+                    if (choice and choice[0] in ("recommendation", "A", "B", "C") and
+                            os.environ.get("FACTORY_ASSIGN_ENABLED") == "true" and
+                            not any(assignee.get("login") == "copilot-swe-agent[bot]"
+                                    for assignee in issue.get("assignees", []))):
+                        dispatch_assignment = True
+                if choice:
+                    continue
                 if not answered and not reminded and datetime.now(timezone.utc) >= when + timedelta(hours=48):
                     message = ("Conflicting replies need resolving; remove superseded replies."
                                if conflicted else
@@ -98,6 +184,11 @@ def main():
             except (InvalidPlan, KeyError, TypeError, ValueError, subprocess.SubprocessError):
                 print(f"Decision follow-up failed for issue #{number}.", file=sys.stderr)
                 failed = True
+        if dispatch_assignment:
+            subprocess.run(
+                ["gh", "workflow", "run", "factory-assign.yml", "--repo", repo, "--ref", "main"],
+                check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+            )
         if failed:
             raise ValueError("one or more decision follow-ups failed")
     else:

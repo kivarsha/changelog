@@ -75,8 +75,12 @@ release-note review; Firebase SDK majors need owner decision. Assignment stays
 disabled until its environment PAT passes separate isolation check.
 
 Consequential decisions intended to reach owner in brief on idea issue,
-assigned and mentioning `@kivarsha`. Owner replies `/decide A`, `/decide B`,
-`/decide C` or `/approve`. One unanswered reminder after 48 hours; one-way
+assigned and mentioning `@kivarsha`. On new briefs, owner reacts 👍 for the
+recommendation, 🚀 for A, 🎉 for B, ❤️ for C, 👎 to hold or 😕 to ask a
+question. The latest owner reaction wins; equal timestamps require clarification.
+The owner may also comment `/decide A`, `/decide B`, `/decide C` or `/approve`.
+Reactions are polled every five minutes; GitHub may delay scheduled runs.
+One unanswered reminder after 48 hours; one-way
 doors never proceed on silence. Parked briefs lead weekly digest. Guardrail
 changes, halts, generic privacy hits, repeated unrepairable CI failures also
 mention owner; routine work silent. Escalation paths partially implemented.

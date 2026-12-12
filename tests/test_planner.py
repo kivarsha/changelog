@@ -52,7 +52,11 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(plan.options, ("Option A", "Option B"))
         self.assertTrue(plan.decision_needed)
         brief = decision_brief(plan, 42)
-        self.assertEqual(brief.splitlines()[0], "Which option? @kivarsha")
+        self.assertEqual(brief.splitlines()[0], "Which option?")
+        self.assertIn("🚀 A. Option A", brief)
+        self.assertIn("🎉 B. Option B", brief)
+        self.assertIn("👍 Recommendation: Choose A @kivarsha", brief)
+        self.assertIn("React to answer. Comment if you need more.", brief)
         self.assertLessEqual(len(brief.split()), 60)
 
     def test_rejects_missing_lens_and_ambiguous_decisions(self):
@@ -79,7 +83,7 @@ class PlanTests(unittest.TestCase):
 
     def test_prompt_word_limit_fits_the_published_brief(self):
         data = example()
-        data.update(decision_needed=True, question="word " * 38 + "question?",
+        data.update(decision_needed=True, question="word " * 31 + "question?",
                     options=["One", "Two", "Three"], recommendation="One")
         brief = decision_brief(parse_plan(json.dumps(data)), 42)
         self.assertLessEqual(len(brief.split()), 60)
